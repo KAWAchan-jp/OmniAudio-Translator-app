@@ -90,6 +90,17 @@ public sealed class SettingsStore
         WriteConfig(config);
     }
 
+    /// <summary>字幕オーバーレイを選択ウィンドウに追従させるか(既定 true)。</summary>
+    public bool LoadFollowSelectedWindow() => ReadConfig().FollowSelectedWindow;
+
+    /// <summary>字幕オーバーレイの追従可否を保存する。</summary>
+    public void SaveFollowSelectedWindow(bool follow)
+    {
+        AppConfig config = ReadConfig();
+        config.FollowSelectedWindow = follow;
+        WriteConfig(config);
+    }
+
     /// <summary>保存済みのメインウィンドウ位置を返す。初回起動時は<c>null</c>。</summary>
     public WindowPosition? LoadMainWindowPosition() => ReadConfig().MainWindowPosition;
 
@@ -130,22 +141,28 @@ public sealed class SettingsStore
         WriteConfig(config);
     }
 
-    /// <summary>認識エンジン(0=内蔵Whisper, 1=Groq)とGroqモデルの選択状態を返す。</summary>
-    public (int ProviderIndex, string GroqModel) LoadTranscriptionSelection()
+    /// <summary>認識エンジン(0=内蔵Whisper, 1=Groq)、内蔵Whisperモデル、Groqモデルの選択状態を返す。</summary>
+    public (int ProviderIndex, string WhisperModel, string GroqModel) LoadTranscriptionSelection()
     {
         AppConfig config = ReadConfig();
         int providerIndex = config.TranscriptionProviderIndex is 0 or 1 ? config.TranscriptionProviderIndex : 0;
+        string whisperModel = WhisperModelCatalog.IsDefined(config.WhisperModel)
+            ? config.WhisperModel
+            : WhisperModelCatalog.DefaultModelId;
         string groqModel = GroqTranscriptionProvider.SupportedModels.Contains(config.GroqModel)
             ? config.GroqModel
             : GroqTranscriptionProvider.DefaultModel;
-        return (providerIndex, groqModel);
+        return (providerIndex, whisperModel, groqModel);
     }
 
-    /// <summary>認識エンジンとGroqモデルの選択状態を保存する。不正値は既定値へフォールバックする。</summary>
-    public void SaveTranscriptionSelection(int providerIndex, string groqModel)
+    /// <summary>認識エンジン・内蔵Whisperモデル・Groqモデルの選択状態を保存する。不正値は既定値へフォールバックする。</summary>
+    public void SaveTranscriptionSelection(int providerIndex, string whisperModel, string groqModel)
     {
         AppConfig config = ReadConfig();
         config.TranscriptionProviderIndex = providerIndex is 0 or 1 ? providerIndex : 0;
+        config.WhisperModel = WhisperModelCatalog.IsDefined(whisperModel)
+            ? whisperModel
+            : WhisperModelCatalog.DefaultModelId;
         config.GroqModel = GroqTranscriptionProvider.SupportedModels.Contains(groqModel)
             ? groqModel
             : GroqTranscriptionProvider.DefaultModel;
@@ -235,6 +252,9 @@ public sealed class SettingsStore
 
         public WindowPosition? MainWindowPosition { get; set; }
 
+        // 字幕オーバーレイを選択ウィンドウの矩形内に追従・クランプするか(既定 true)。
+        public bool FollowSelectedWindow { get; set; } = true;
+
         // ウィンドウ選択ダイアログで強調表示するキーワード(大文字小文字を区別しない部分一致)。
         public List<string>? WindowKeywords { get; set; } = new();
 
@@ -249,6 +269,9 @@ public sealed class SettingsStore
 
         // 認識エンジン: 0=内蔵Whisper(既定), 1=Groq(クラウド)。
         public int TranscriptionProviderIndex { get; set; }
+
+        // 内蔵WhisperのモデルID(ggml-{ID}.bin)。既定はlarge-v3-turbo。
+        public string WhisperModel { get; set; } = WhisperModelCatalog.DefaultModelId;
 
         public string GroqModel { get; set; } = GroqTranscriptionProvider.DefaultModel;
 

@@ -99,6 +99,22 @@ public class AudioChunkerTests
         Assert.True(gainDb > 20);
     }
 
+    [Fact]
+    public async Task SetChunkMillis_WhileRunning_ChangesTimerPeriod()
+    {
+        // 60秒周期で開始し、実行中に50msへ短縮しても停止・再開始なしでチャンクが出ることを確認する。
+        using var chunker = new AudioChunker(sampleRate: 16000, channels: 1, bitsPerSample: 16, chunkMillis: 60000);
+        var readyTcs = new TaskCompletionSource<bool>();
+        chunker.ChunkReady += (_, _, _) => readyTcs.TrySetResult(true);
+        chunker.ChunkSkipped += _ => readyTcs.TrySetResult(false);
+
+        chunker.Start();
+        chunker.AddSamples(BuildConstantSamples(sampleCount: 800, amplitude: 20000));
+        chunker.SetChunkMillis(50);
+
+        Assert.True(await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
     private static byte[] BuildConstantSamples(int sampleCount, short amplitude)
     {
         var buffer = new byte[sampleCount * 2];

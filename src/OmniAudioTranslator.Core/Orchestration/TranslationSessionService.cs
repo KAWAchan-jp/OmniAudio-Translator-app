@@ -16,7 +16,11 @@ public sealed class TranslationSessionService : IDisposable
     private readonly IProcessAudioCapture _capture;
     private readonly AudioChunker _chunker;
     private readonly ITranscriptionProvider _transcriptionProvider;
+    // 発話が含まれないチャンク(効果音・BGMのみ)をASRへ渡さないためのゲート。
+    private readonly SileroSpeechGate? _speechGate;
     private ITranslationProvider? _translationProvider;
+    // レート制限(429)後の連続リクエストを止める。実測で短時間の連打はブロックを長引かせるだけだった。
+    private readonly TranslationCooldown _translationCooldown = new();
     // UIから変更される。各チャンクの処理開始時に読み取ることで、進行中の認識を中断せず次のチャンクから反映する。
     private string _targetLanguage;
     private string _sourceLanguage;
@@ -30,17 +34,24 @@ public sealed class TranslationSessionService : IDisposable
     // Dispose後に遅れて届いたチャンクを処理しないための印。
     private volatile bool _stopped;
 
+    // 発話検出（VAD）ゲートの効果を常設表示で確認するための集計。
+    // スキップ時の文言はすぐ次のチャンクの文言に上書きされて読めないため、回数と割合を別途通知する。
+    private int _speechCheckedCount;
+    private int _speechSkippedCount;
+
     public TranslationSessionService(
         IProcessAudioCapture capture,
         AudioChunker chunker,
         ITranscriptionProvider transcriptionProvider,
         ITranslationProvider? translationProvider = null,
         string targetLanguage = "ja",
-        string sourceLanguage = "auto")
+        string sourceLanguage = "auto",
+        SileroSpeechGate? speechGate = null)
     {
         _capture = capture;
         _chunker = chunker;
         _transcriptionProvider = transcriptionProvider;
+        _speechGate = speechGate;
         _translationProvider = translationProvider;
         _targetLanguage = targetLanguage;
         _sourceLanguage = sourceLanguage;
@@ -61,10 +72,23 @@ public sealed class TranslationSessionService : IDisposable
     public event Action<string>? StatusChanged;
 
     /// <summary>
+    /// 発話検出（VAD）の集計が更新されるたびに発火する。スキップ有無が一目で分かるよう、
+    /// UI側でステータス欄とは別に常設表示するために使う。
+    /// </summary>
+    public event Action<SpeechCheckStats>? SpeechCheckStatsChanged;
+
+    /// <summary>
     /// デバッグ用の詳細エラーが発生するたびに発火する。HTTPステータスや応答本文など、
     /// ステータス欄には収まらない情報を含む(UIの詳細欄・ログファイル用)。
     /// </summary>
     public event Action<string>? ErrorDetailRaised;
+
+    /// <summary>
+    /// 利用者が対処すべき異常(レート制限・翻訳エラー等)が発生したときに発火する。
+    /// ステータス文言は次のチャンクですぐ上書きされるため、消えない警告表示用に別経路で通知する。
+    /// 正常終了時にnullを渡して解除する。
+    /// </summary>
+    public event Action<string?>? WarningChanged;
 
     public async Task StartAsync(int processId, CancellationToken cancellationToken = default)
     {
@@ -103,7 +127,82 @@ public sealed class TranslationSessionService : IDisposable
     /// </summary>
     public void UpdateVadThreshold(int thresholdPercent) => _chunker.SetVadThresholdPercent(thresholdPercent);
 
+    /// <summary>
+    /// チャンク間隔を更新する。実行中でも停止・再開始なしで次のタイマー周期から適用される
+    /// (Gemini選択時のレート制限対策などで使用)。
+    /// </summary>
+    public void UpdateChunkMillis(int chunkMillis) => _chunker.SetChunkMillis(chunkMillis);
+
     private void OnDataAvailable(byte[] buffer, int count) => _chunker.AddSamples(buffer.AsSpan(0, count));
+
+    /// <summary>
+    /// VADでチャンクの発話区間を取得し、発話部分だけを切り出したWAVを返す。
+    /// 発話が無い(または短すぎる)場合は<c>HasSpeech=false</c>を返してASRを呼ばない。
+    /// <paramref name="Wav"/>がnullなら抽出できなかった(またはVADが失敗した)ことを示し、
+    /// 呼び出し側は元のチャンク全体で認識する。VAD自体の失敗で字幕は止めない方針のため、
+    /// 失敗時は「発話あり・抽出なし」としてASRへ進める(誤検出より取りこぼしを避ける)。
+    /// </summary>
+    private async Task<ExtractionResult> ExtractSpeechAsync(byte[] wavBytes)
+    {
+        if (_speechGate is null)
+        {
+            return new ExtractionResult(HasSpeech: true, Wav: null);
+        }
+
+        try
+        {
+            using var rawStream = new MemoryStream(wavBytes);
+            using Stream stream16k = WavResampler.To16k(rawStream);
+            byte[] wav16k = ReadAllBytes(stream16k);
+
+            IReadOnlyList<SpeechSegment> segments =
+                await _speechGate.DetectSpeechSegmentsAsync(new MemoryStream(wav16k)).ConfigureAwait(false);
+
+            if (!SileroSpeechGate.HasSufficientSpeech(segments, SileroSpeechGate.DefaultMinimumSpeechDuration))
+            {
+                return new ExtractionResult(HasSpeech: false, Wav: null);
+            }
+
+            try
+            {
+                // 発話区間だけを連結してASRへ渡す。発話0.5秒＋BGM5.5秒のチャンクからBGMを物理的に除ける。
+                ExtractedSpeech? extracted = SpeechSegmentExtractor.Extract(wav16k, segments);
+                if (extracted is null)
+                {
+                    // 切り出せなかっただけなので、字幕は止めず元のチャンク全体で認識する。
+                    StatusChanged?.Invoke(Strings.Get("session.speech_extraction_failed"));
+                    return new ExtractionResult(HasSpeech: true, Wav: null);
+                }
+
+                return new ExtractionResult(HasSpeech: true, extracted.Value.Wav);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not ObjectDisposedException)
+            {
+                ReportError(
+                    Strings.Get("session.speech_extraction_failed"),
+                    BuildErrorDetail("speech_extraction", ex.ToString(), null));
+                return new ExtractionResult(HasSpeech: true, Wav: null);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not ObjectDisposedException)
+        {
+            ReportError(Strings.Format("session.vad_failed", ex.Message), BuildErrorDetail("vad", ex.ToString(), null));
+            return new ExtractionResult(HasSpeech: true, Wav: null);
+        }
+    }
+
+    private static byte[] ReadAllBytes(Stream stream)
+    {
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return copy.ToArray();
+    }
+
+    /// <summary>
+    /// VAD判定の結果。<paramref name="HasSpeech"/>がfalseならASRを呼ばない。
+    /// <paramref name="Wav"/>が非nullならその音声(発話区間のみ)をASRへ渡し、nullなら元のチャンク全体を渡す。
+    /// </summary>
+    private readonly record struct ExtractionResult(bool HasSpeech, byte[]? Wav);
 
     private void OnCaptureFailed(Exception ex) =>
         StatusChanged?.Invoke(Strings.Format("session.capture_failed", ex.Message));
@@ -137,18 +236,41 @@ public sealed class TranslationSessionService : IDisposable
 
         try
         {
+            // 発話が含まれないチャンク(効果音・BGMのみ)はASRへ渡さない。
+            // Whisperは非音声を渡されても何かを出力するため、そのまま流すと無意味な字幕・訳文になる。
+            // 発話がある場合も、発話区間だけを切り出して非発話音(効果音・BGM)を物理的に除く。
+            ExtractionResult extraction = await ExtractSpeechAsync(wavBytes).ConfigureAwait(false);
+            if (_speechGate is not null)
+            {
+                _speechCheckedCount++;
+                if (!extraction.HasSpeech)
+                {
+                    _speechSkippedCount++;
+                }
+
+                SpeechCheckStatsChanged?.Invoke(new SpeechCheckStats(_speechCheckedCount, _speechSkippedCount));
+            }
+
+            if (!extraction.HasSpeech)
+            {
+                return;
+            }
+
+            // 切り出せた場合は発話区間のみ、そうでなければ元のチャンク全体を認識する。
+            byte[] audioToTranscribe = extraction.Wav ?? wavBytes;
+
             // 増幅した場合は入力が小さかったことを併記する。音声が出ていない・小さいままという
             // 相談のときに、どこで減衰しているかを利用者が判断できるようにするため。
             StatusChanged?.Invoke(gainDb >= 1
-                ? Strings.Format("session.recognizing_chunk_amplified", wavBytes.Length / 1024, peakLevel, gainDb)
-                : Strings.Format("session.recognizing_chunk", wavBytes.Length / 1024));
+                ? Strings.Format("session.recognizing_chunk_amplified", audioToTranscribe.Length / 1024, peakLevel, gainDb)
+                : Strings.Format("session.recognizing_chunk", audioToTranscribe.Length / 1024));
 
             // チャンクごとにスナップショットを取る。UI操作と競合しても1チャンク内の設定は一貫させる。
             string sourceLanguage = Volatile.Read(ref _sourceLanguage);
             string targetLanguage = Volatile.Read(ref _targetLanguage);
             ITranslationProvider? translationProvider = Volatile.Read(ref _translationProvider);
 
-            using var stream = new MemoryStream(wavBytes);
+            using var stream = new MemoryStream(audioToTranscribe);
             TranscriptionResult result = await _transcriptionProvider.TranscribeAsync(stream, sourceLanguage).ConfigureAwait(false);
 
             if (string.IsNullOrWhiteSpace(result.Text))
@@ -165,15 +287,40 @@ public sealed class TranslationSessionService : IDisposable
 
             string? translatedText = null;
 
-            if (translationProvider is not null)
+            if (translationProvider is not null && _translationCooldown.IsCoolingDown)
+            {
+                // レート制限中は送らない。連打するとブロックが長引くだけなので、残り時間を警告に出す。
+                // 毎チャンク秒数が変わると表示がちらつくため、10秒単位に丸める。
+                WarningChanged?.Invoke(Strings.Format(
+                    "session.warning_cooldown",
+                    RoundUpToTenSeconds(_translationCooldown.Remaining)));
+                StatusChanged?.Invoke(Strings.Get("session.translation_skipped_cooldown"));
+            }
+            else if (translationProvider is not null)
             {
                 try
                 {
                     StatusChanged?.Invoke(Strings.Get("session.translating"));
                     translatedText = await translationProvider.TranslateAsync(result.Text, targetLanguage).ConfigureAwait(false);
+
+                    // 前回まで警告が出ていたなら、翻訳が通った時点で解除する。
+                    _translationCooldown.Reset();
+                    WarningChanged?.Invoke(null);
                 }
                 catch (TranslationProviderException ex)
                 {
+                    if (ex.IsRateLimited)
+                    {
+                        TimeSpan duration = _translationCooldown.BeginCooldown();
+                        WarningChanged?.Invoke(Strings.Format(
+                            "session.warning_rate_limited_cooldown",
+                            (int)Math.Ceiling(duration.TotalSeconds)));
+                    }
+                    else
+                    {
+                        WarningChanged?.Invoke(Strings.Format("session.warning_translation_error", ex.Message));
+                    }
+
                     ReportError(
                         ex.IsRateLimited
                             ? Strings.Get("session.translation_rate_limited")
@@ -236,6 +383,10 @@ public sealed class TranslationSessionService : IDisposable
 
     private static string FormatStatusCode(HttpStatusCode? statusCode) =>
         statusCode is null ? "-" : ((int)statusCode.Value).ToString();
+
+    /// <summary>残り待機時間を10秒単位で切り上げる(警告表示のちらつき防止)。</summary>
+    private static int RoundUpToTenSeconds(TimeSpan remaining) =>
+        (int)(Math.Ceiling(remaining.TotalSeconds / 10) * 10);
 
     /// <summary>UIの詳細欄とログに出す複数行テキストを組み立てる。</summary>
     private static string BuildErrorDetail(string context, string message, string? responseBody)

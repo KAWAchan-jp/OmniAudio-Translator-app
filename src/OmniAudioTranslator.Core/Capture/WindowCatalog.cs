@@ -3,7 +3,7 @@ using System.Text;
 
 namespace OmniAudioTranslator.Core.Capture;
 
-public sealed record CapturableWindow(int ProcessId, string ProcessName, string Title);
+public sealed record CapturableWindow(int ProcessId, string ProcessName, string Title, IntPtr Hwnd);
 
 /// <summary>
 /// キャプチャ対象として選択可能なウィンドウを列挙する。UIはウィンドウ単位([exe.exe]: タイトル形式)で
@@ -47,7 +47,7 @@ public static class WindowCatalog
                 try
                 {
                     using var process = System.Diagnostics.Process.GetProcessById((int)pid);
-                    results.Add(new CapturableWindow((int)pid, process.ProcessName, title));
+                    results.Add(new CapturableWindow((int)pid, process.ProcessName, title, hWnd));
                 }
                 catch (ArgumentException)
                 {

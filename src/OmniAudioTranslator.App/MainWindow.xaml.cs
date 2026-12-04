@@ -51,6 +51,9 @@ public partial class MainWindow : Window
         "translation_provider.gemini",
     ];
 
+    private const int GeminiProviderIndex = 3;
+    private const double DefaultChunkIntervalMinimumSeconds = 2;
+
     private static readonly string[] TranscriptionProviderKeys =
     [
         "transcription_provider.whisper",
@@ -64,6 +67,7 @@ public partial class MainWindow : Window
     private OverlayWindow? _overlay;
     private ITranscriptionProvider? _transcriptionProvider;
     private ITranslationProvider? _translationProvider;
+    private SileroSpeechGate? _speechGate;
     private OverlaySettings _overlaySettings;
     private DisplaySettingsWindow? _displaySettingsWindow;
     private string? _engineInfo;
@@ -73,10 +77,17 @@ public partial class MainWindow : Window
     private bool _suppressApiKeyEvents;
     private bool _suppressTranslationSelectionEvents = true;
     private bool _suppressTranscriptionSelectionEvents = true;
+    // フッターの発話検出統計。言語切替のたびに再描画できるよう最新値を保持する。
+    private SpeechCheckStats _speechStats;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        // 表示中のバージョンをビルド時に埋め込まれたアセンブリ情報から取る。
+        // Directory.Build.propsの<Version>が反映されるため、リリースごとに自動で切り替わる。
+        VersionText.Text = $"v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
+
         _overlaySettings = _settingsStore.LoadOverlaySettings();
         RestoreMainWindowPosition();
 
@@ -162,12 +173,14 @@ public partial class MainWindow : Window
         string? previousTargetTag = (TargetLanguageCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         int previousProviderIndex = TranslationProviderCombo.SelectedIndex;
         int previousTranscriptionIndex = TranscriptionProviderCombo.SelectedIndex;
+        string? previousWhisperModel = (WhisperModelCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         string? previousGroqModel = (GroqModelCombo.SelectedItem as ComboBoxItem)?.Tag as string;
 
         PopulateLanguageCombo(SourceLanguageCombo, SourceLanguageOptions, previousSourceTag ?? "ja");
         PopulateLanguageCombo(TargetLanguageCombo, TargetLanguageOptions, previousTargetTag ?? "en");
         PopulateTranslationProviderCombo(previousProviderIndex);
         PopulateTranscriptionProviderCombo(previousTranscriptionIndex);
+        PopulateWhisperModelCombo(previousWhisperModel ?? WhisperModelCatalog.DefaultModelId);
         PopulateGroqModelCombo(previousGroqModel ?? GroqTranscriptionProvider.DefaultModel);
 
         SourceLanguageLabel.Text = Strings.Get("mainwindow.label_source_language");
@@ -178,6 +191,8 @@ public partial class MainWindow : Window
         GroqApiKeyLabel.Text = Strings.Get("mainwindow.label_api_key_groq");
         TranscriptionEngineLabel.Text = Strings.Get("mainwindow.label_transcription_engine");
         GroqModelLabel.Text = Strings.Get("mainwindow.label_groq_model");
+        WhisperModelLabel.Text = Strings.Get("mainwindow.label_whisper_model");
+        UpdateWhisperModelHint();
 
         ErrorDetailExpander.Header = Strings.Get("error_detail.title");
         CopyErrorButton.Content = Strings.Get("error_detail.copy");
@@ -198,18 +213,16 @@ public partial class MainWindow : Window
             : Strings.Format("mainwindow.window_selected", _selectedWindow.ProcessName, _selectedWindow.Title);
 
         ChunkIntervalLabel.Text = Strings.Get("mainwindow.label_chunk_interval");
-        ChunkIntervalHintText.Text = Strings.Get("mainwindow.chunk_interval_hint");
         UpdateChunkIntervalValueText();
+        UpdateChunkIntervalForProvider();
 
         VadThresholdLabel.Text = Strings.Get("mainwindow.label_vad_threshold");
         VadThresholdHintText.Text = Strings.Get("mainwindow.vad_threshold_hint");
         UpdateVadThresholdValueText();
+        UpdateSpeechCheckStatsText();
 
-        ResetChunkIntervalButton.Content = Strings.Format(
-            "mainwindow.reset_to_default", (int)(AudioChunker.DefaultChunkMillis / 1000.0));
         ResetVadThresholdButton.Content = Strings.Format(
             "mainwindow.reset_to_default", AudioNormalizer.DefaultVadThresholdPercent);
-        ResetChunkIntervalButton.ToolTip = Strings.Get("mainwindow.reset_chunk_interval_tooltip");
         ResetVadThresholdButton.ToolTip = Strings.Get("mainwindow.reset_vad_threshold_tooltip");
 
         UpdateTitle();
@@ -217,6 +230,39 @@ public partial class MainWindow : Window
 
     private void UpdateChunkIntervalValueText() =>
         ChunkIntervalValueText.Text = Strings.Format("mainwindow.chunk_interval_value", (int)ChunkIntervalSlider.Value);
+
+    /// <summary>
+    /// Gemini選択中は無料枠のレート制限(10 RPM)を超えないよう、チャンク間隔の下限を8秒へ引き上げる。
+    /// 保存済みの値が下限未満なら引き上げ、その値で保存し直す(ValueChanged経由)。
+    /// </summary>
+    private void UpdateChunkIntervalForProvider()
+    {
+        // XAML解析中はスライダーより後ろの要素がまだ生成されていないためガードする。
+        if (ChunkIntervalSlider is null || ChunkIntervalHintText is null || ResetChunkIntervalButton is null)
+        {
+            return;
+        }
+
+        bool isGemini = TranslationProviderCombo.SelectedIndex == GeminiProviderIndex;
+        ChunkIntervalSlider.Minimum = isGemini
+            ? GeminiTranslationProvider.MinimumChunkMillis / 1000.0
+            : DefaultChunkIntervalMinimumSeconds;
+
+        if (ChunkIntervalSlider.Value < ChunkIntervalSlider.Minimum)
+        {
+            ChunkIntervalSlider.Value = ChunkIntervalSlider.Minimum;
+        }
+
+        ChunkIntervalHintText.Text = Strings.Get(isGemini
+            ? "mainwindow.chunk_interval_hint_gemini"
+            : "mainwindow.chunk_interval_hint");
+
+        double defaultSeconds = Math.Max(
+            AudioChunker.DefaultChunkMillis / 1000.0,
+            ChunkIntervalSlider.Minimum);
+        ResetChunkIntervalButton.Content = Strings.Format("mainwindow.reset_to_default", (int)defaultSeconds);
+        ResetChunkIntervalButton.ToolTip = Strings.Format("mainwindow.reset_chunk_interval_tooltip", (int)defaultSeconds);
+    }
 
     private void UpdateVadThresholdValueText() =>
         VadThresholdValueText.Text = Strings.Format("mainwindow.vad_threshold_value", (int)VadThresholdSlider.Value);
@@ -237,6 +283,8 @@ public partial class MainWindow : Window
         {
             return;
         }
+
+        _session?.UpdateChunkMillis((int)ChunkIntervalSlider.Value * 1000);
 
         try
         {
@@ -281,7 +329,9 @@ public partial class MainWindow : Window
     }
 
     private void ResetChunkIntervalButton_Click(object sender, RoutedEventArgs e) =>
-        ChunkIntervalSlider.Value = AudioChunker.DefaultChunkMillis / 1000.0;
+        ChunkIntervalSlider.Value = Math.Max(
+            AudioChunker.DefaultChunkMillis / 1000.0,
+            ChunkIntervalSlider.Minimum);
 
     private void ResetVadThresholdButton_Click(object sender, RoutedEventArgs e) =>
         VadThresholdSlider.Value = AudioNormalizer.DefaultVadThresholdPercent;
@@ -324,6 +374,24 @@ public partial class MainWindow : Window
             : 0;
     }
 
+    private void PopulateWhisperModelCombo(string preserveModel)
+    {
+        WhisperModelCombo.Items.Clear();
+        foreach (WhisperModelOption option in WhisperModelCatalog.Options)
+        {
+            WhisperModelCombo.Items.Add(new ComboBoxItem { Content = GetWhisperModelDisplayName(option.Id), Tag = option.Id });
+        }
+
+        int index = WhisperModelCatalog.Options
+            .Select((option, i) => (option, i))
+            .Where(x => x.option.Id == preserveModel)
+            .Select(x => x.i)
+            .DefaultIfEmpty(0)
+            .First();
+        WhisperModelCombo.SelectedIndex = index;
+        UpdateWhisperModelHint();
+    }
+
     private void PopulateGroqModelCombo(string preserveModel)
     {
         GroqModelCombo.Items.Clear();
@@ -345,25 +413,68 @@ public partial class MainWindow : Window
         PopulateTranslationProviderCombo(providerIndex);
     }
 
-    /// <summary>保存済みの認識エンジン・Groqモデルを復元する。</summary>
+    /// <summary>保存済みの認識エンジン・内蔵Whisperモデル・Groqモデルを復元する。</summary>
     private void RestoreTranscriptionSelections()
     {
-        (int providerIndex, string groqModel) = _settingsStore.LoadTranscriptionSelection();
+        (int providerIndex, string whisperModel, string groqModel) = _settingsStore.LoadTranscriptionSelection();
         PopulateTranscriptionProviderCombo(providerIndex);
+        PopulateWhisperModelCombo(whisperModel);
         PopulateGroqModelCombo(groqModel);
         UpdateTranscriptionPanels();
     }
 
-    /// <summary>Groq選択時だけモデルとAPIキー欄を表示する。</summary>
+    /// <summary>
+    /// 内蔵Whisper選択時はモデル選択＋推奨GPUメモリ、Groq選択時はGroqモデルとAPIキー欄を表示する。
+    /// どちらか一方のエンジン専用の設定だけを見せ、何を設定すればよいか一目で分かるようにする。
+    /// </summary>
     private void UpdateTranscriptionPanels()
     {
         bool isGroq = TranscriptionProviderCombo.SelectedIndex == 1;
-        Visibility visibility = isGroq ? Visibility.Visible : Visibility.Collapsed;
-        GroqModelLabel.Visibility = visibility;
-        GroqModelCombo.Visibility = visibility;
-        GroqModelHintText.Visibility = visibility;
-        GroqApiKeyPanel.Visibility = visibility;
+        Visibility whisperVisibility = isGroq ? Visibility.Collapsed : Visibility.Visible;
+        Visibility groqVisibility = isGroq ? Visibility.Visible : Visibility.Collapsed;
+
+        WhisperModelLabel.Visibility = whisperVisibility;
+        WhisperModelCombo.Visibility = whisperVisibility;
+        WhisperModelHintText.Visibility = whisperVisibility;
+
+        GroqModelLabel.Visibility = groqVisibility;
+        GroqModelCombo.Visibility = groqVisibility;
+        GroqModelHintText.Visibility = groqVisibility;
+        GroqApiKeyPanel.Visibility = groqVisibility;
+
+        UpdateWhisperModelHint();
         UpdateGroqModelHint();
+    }
+
+    /// <summary>選択中の内蔵Whisperモデルの推奨GPUメモリを1行で補足する。</summary>
+    private void UpdateWhisperModelHint()
+    {
+        if (WhisperModelHintText is null || WhisperModelCombo is null)
+        {
+            return;
+        }
+
+        WhisperModelOption option = WhisperModelCatalog.Resolve(GetSelectedWhisperModel());
+        double gigabytes = option.RecommendedVramMegabytes / 1024.0;
+        WhisperModelHintText.Text = Strings.Format("whisper_model.vram_recommended", gigabytes.ToString("0.#"));
+    }
+
+    private static string GetWhisperModelDisplayName(string modelId) => modelId switch
+    {
+        "large-v3-turbo" => Strings.Get("whisper_model.large_v3_turbo_label"),
+        "large-v3" => Strings.Get("whisper_model.large_v3_label"),
+        "medium" => Strings.Get("whisper_model.medium_label"),
+        "small" => Strings.Get("whisper_model.small_label"),
+        _ => modelId,
+    };
+
+    private string GetSelectedWhisperModel() =>
+        (WhisperModelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? WhisperModelCatalog.DefaultModelId;
+
+    private void WhisperModelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateWhisperModelHint();
+        SaveTranscriptionSelection();
     }
 
     private void TranscriptionProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -418,7 +529,10 @@ public partial class MainWindow : Window
 
         try
         {
-            _settingsStore.SaveTranscriptionSelection(TranscriptionProviderCombo.SelectedIndex, GetSelectedGroqModel());
+            _settingsStore.SaveTranscriptionSelection(
+                TranscriptionProviderCombo.SelectedIndex,
+                GetSelectedWhisperModel(),
+                GetSelectedGroqModel());
         }
         catch (IOException ex)
         {
@@ -434,7 +548,8 @@ public partial class MainWindow : Window
     private void TranslationProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         DeepLApiKeyPanel.Visibility = TranslationProviderCombo.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
-        GeminiApiKeyPanel.Visibility = TranslationProviderCombo.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+        GeminiApiKeyPanel.Visibility = TranslationProviderCombo.SelectedIndex == GeminiProviderIndex ? Visibility.Visible : Visibility.Collapsed;
+        UpdateChunkIntervalForProvider();
         SaveTranslationSelections();
 
         if (_session is null)
@@ -497,6 +612,7 @@ public partial class MainWindow : Window
                 _selectedWindow = window;
                 SelectedWindowText.Text = Strings.Format("mainwindow.window_selected", window.ProcessName, window.Title);
                 StartButton.IsEnabled = true;
+                ApplyFollowSettingToOverlay();
             }
         }
         catch (Exception ex)
@@ -519,6 +635,8 @@ public partial class MainWindow : Window
 
         try
         {
+            var modelManager = new WhisperModelManager();
+
             if (TranscriptionProviderCombo.SelectedIndex == 1)
             {
                 // Groq(クラウド)はモデルのダウンロード・GPUを使わないため、ローカルWhisperの準備をスキップする。
@@ -530,14 +648,19 @@ public partial class MainWindow : Window
             }
             else
             {
-                var modelManager = new WhisperModelManager();
-                string modelPath = await modelManager.EnsureModelAsync();
+                string whisperModel = GetSelectedWhisperModel();
+                string modelPath = await modelManager.EnsureModelAsync(whisperModel);
                 var whisperProvider = new WhisperNetProvider(modelPath);
                 _transcriptionProvider = whisperProvider;
-                _engineInfo = whisperProvider.RuntimeInfo;
+                _engineInfo = $"{whisperModel} / {whisperProvider.RuntimeInfo}";
             }
 
+            _speechGate = await CreateSpeechGateAsync(modelManager);
             UpdateTitle();
+
+            // 前回セッションの集計が残って見えないよう、開始時にこのセッションの値をリセットする。
+            _speechStats = default;
+            UpdateSpeechCheckStatsText();
 
             string sourceLanguage = GetSelectedLanguageCode(SourceLanguageCombo, "auto");
             string targetLanguage = GetSelectedLanguageCode(TargetLanguageCombo, "ja");
@@ -550,14 +673,17 @@ public partial class MainWindow : Window
                 capture.BitsPerSample,
                 (int)ChunkIntervalSlider.Value * 1000,
                 (int)VadThresholdSlider.Value);
-            _session = new TranslationSessionService(capture, chunker, _transcriptionProvider, _translationProvider, targetLanguage, sourceLanguage);
+            _session = new TranslationSessionService(capture, chunker, _transcriptionProvider, _translationProvider, targetLanguage, sourceLanguage, _speechGate);
             _session.TranscriptReady += OnTranscriptReady;
             _session.StatusChanged += OnStatusChanged;
+            _session.SpeechCheckStatsChanged += OnSpeechCheckStatsChanged;
+            _session.WarningChanged += OnWarningChanged;
             _session.ErrorDetailRaised += OnErrorDetailRaised;
 
             _overlay = new OverlayWindow();
             _overlay.ApplySettings(_overlaySettings);
             _overlay.Show();
+            ApplyFollowSettingToOverlay();
 
             await _session.StartAsync(_selectedWindow.ProcessId);
 
@@ -574,6 +700,46 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 効果音・BGMだけのチャンクをASRへ渡さないためのVADゲートを用意する。
+    /// VADの準備に失敗しても字幕自体は止めたくないため、失敗時は詳細欄とログに残してゲート無しで続行する。
+    /// </summary>
+    private async Task<SileroSpeechGate?> CreateSpeechGateAsync(WhisperModelManager modelManager)
+    {
+        try
+        {
+            string vadModelPath = await modelManager.EnsureVadModelAsync();
+            return new SileroSpeechGate(vadModelPath);
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("vad", ex.Message, ex);
+            AppendErrorDetail($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [vad]{Environment.NewLine}{ex}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 保存済みの追従設定と選択中ウィンドウをオーバーレイへ反映する。
+    /// 実行中でない、追従OFF、対象HWNDが既に無効な場合はフェイルオープンで自由配置のままにする。
+    /// </summary>
+    private void ApplyFollowSettingToOverlay()
+    {
+        if (_overlay is null)
+        {
+            return;
+        }
+
+        if (!_settingsStore.LoadFollowSelectedWindow() || _selectedWindow is null)
+        {
+            _overlay.ClearFollowTarget();
+            return;
+        }
+
+        // 無効なHWNDはOverlayWindow側で判定して追従を解除する。
+        _overlay.SetFollowTarget(_selectedWindow.Hwnd);
+    }
+
     private void StopButton_Click(object sender, RoutedEventArgs e)
     {
         _session?.Dispose();
@@ -582,6 +748,8 @@ public partial class MainWindow : Window
         _transcriptionProvider = null;
         (_translationProvider as IDisposable)?.Dispose();
         _translationProvider = null;
+        _speechGate?.Dispose();
+        _speechGate = null;
         _overlay?.Close();
         _overlay = null;
         _engineInfo = null;
@@ -592,12 +760,18 @@ public partial class MainWindow : Window
         StartButton.IsEnabled = _selectedWindow is not null;
         StopButton.IsEnabled = false;
         SetTranscriptionControlsEnabled(true);
+
+        // 停止後は前回の回数を出したままにせず、待機中の説明へ戻す。
+        _speechStats = default;
+        UpdateSpeechCheckStatsText();
+        OnWarningChanged(null);
     }
 
     /// <summary>実行中は認識エンジンとGroq設定を変更できないようにする(切替は停止→開始で行う)。</summary>
     private void SetTranscriptionControlsEnabled(bool enabled)
     {
         TranscriptionProviderCombo.IsEnabled = enabled;
+        WhisperModelCombo.IsEnabled = enabled;
         GroqModelCombo.IsEnabled = enabled;
         GroqApiKeyBox.IsEnabled = enabled;
         GroqApiKeyPlainBox.IsEnabled = enabled;
@@ -762,6 +936,40 @@ public partial class MainWindow : Window
     });
 
     /// <summary>
+    /// 発話検出の集計をフッターへ反映する。スキップ時のステータス文言は次チャンクですぐ上書きされ
+    /// 読めないため、回数と割合を常設行として残す。
+    /// </summary>
+    private void OnSpeechCheckStatsChanged(SpeechCheckStats stats) => Dispatcher.BeginInvoke(() =>
+    {
+        _speechStats = stats;
+        UpdateSpeechCheckStatsText();
+    });
+
+    /// <summary>
+    /// 利用者が対処すべき異常(レート制限・翻訳エラー)を、消えない色付き警告として表示する。
+    /// ステータス欄の文言は次チャンクですぐ上書きされるため、フッター枠内に独立して出す。
+    /// nullが届いたら解除する。
+    /// </summary>
+    private void OnWarningChanged(string? warning) => Dispatcher.BeginInvoke(() =>
+    {
+        WarningText.Text = warning ?? string.Empty;
+        WarningText.Visibility = string.IsNullOrEmpty(warning) ? Visibility.Collapsed : Visibility.Visible;
+    });
+
+    /// <summary>
+    /// フッターの発話検出表示を、状態(待機中・実行中・VAD無効)に応じて更新する。
+    /// 実行中でないときは前回セッションの値ではなく説明文を出し、誤読を避ける。
+    /// </summary>
+    private void UpdateSpeechCheckStatsText()
+    {
+        SpeechCheckStatsText.Text = _session is not null && _speechGate is null
+            ? Strings.Get("mainwindow.speech_stats_disabled")
+            : _speechStats.Checked > 0
+                ? Strings.Format("mainwindow.speech_stats", _speechStats.Checked, _speechStats.Skipped, _speechStats.SkippedPercent)
+                : Strings.Get("mainwindow.speech_stats_idle");
+    }
+
+    /// <summary>
     /// ASR/翻訳の詳細エラーをログへ残し、詳細欄へ追記して自動展開する。
     /// 429や401の原因をその場で確認できるようにするためのもの。
     /// </summary>
@@ -857,6 +1065,7 @@ public partial class MainWindow : Window
         _session?.Dispose();
         (_transcriptionProvider as IDisposable)?.Dispose();
         (_translationProvider as IDisposable)?.Dispose();
+        _speechGate?.Dispose();
         _overlay?.Close();
         _displaySettingsWindow?.Close();
         base.OnClosed(e);

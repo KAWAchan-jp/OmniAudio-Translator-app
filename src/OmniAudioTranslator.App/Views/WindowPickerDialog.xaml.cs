@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using OmniAudioTranslator.Core.Capture;
+using OmniAudioTranslator.Core.Diagnostics;
 using OmniAudioTranslator.Core.Localization;
 using OmniAudioTranslator.Core.Settings;
 
@@ -54,6 +55,7 @@ public partial class WindowPickerDialog : Window
 
     private readonly SettingsStore _settingsStore;
     private List<string> _keywords;
+    private bool _suppressFollowWindowEvent;
 
     public WindowPickerDialog(SettingsStore? settingsStore = null)
     {
@@ -62,6 +64,7 @@ public partial class WindowPickerDialog : Window
 
         InitializeComponent();
         ApplyLocalizedText();
+        LoadFollowWindowSetting();
         LoadWindows();
 
         Strings.LanguageChanged += ApplyLocalizedText;
@@ -81,7 +84,34 @@ public partial class WindowPickerDialog : Window
         RefreshButton.Content = Strings.Get("window_picker.refresh");
         SelectButton.Content = Strings.Get("window_picker.select");
         CancelButton.Content = Strings.Get("window_picker.cancel");
+        FollowWindowCheck.Content = Strings.Get("window_picker.follow_window");
         RenderKeywords();
+    }
+
+    /// <summary>保存済みの追従設定(既定ON)をチェックボックスへ反映する。</summary>
+    private void LoadFollowWindowSetting()
+    {
+        _suppressFollowWindowEvent = true;
+        FollowWindowCheck.IsChecked = _settingsStore.LoadFollowSelectedWindow();
+        _suppressFollowWindowEvent = false;
+    }
+
+    private void FollowWindowCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressFollowWindowEvent)
+        {
+            return;
+        }
+
+        try
+        {
+            _settingsStore.SaveFollowSelectedWindow(FollowWindowCheck.IsChecked == true);
+        }
+        catch (IOException ex)
+        {
+            // ダイアログを閉じさせたくないため、保存失敗はエラーログに残して続行する。
+            ErrorLog.Write("settings", "追従設定の保存に失敗しました", ex);
+        }
     }
 
     private void LoadWindows()

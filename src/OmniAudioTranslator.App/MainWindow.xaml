@@ -15,9 +15,12 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,8">
+            <TextBlock x:Name="VersionText" VerticalAlignment="Center" Margin="0,0,12,0"
+                       Foreground="Gray" FontSize="11" />
             <TextBlock Text="言語 / Language:" VerticalAlignment="Center" Margin="0,0,4,0" />
             <ComboBox x:Name="LanguageCombo" Width="110" SelectionChanged="LanguageCombo_SelectionChanged">
                 <ComboBoxItem Content="日本語" Tag="ja" />
@@ -29,9 +32,13 @@
             <StackPanel Orientation="Horizontal">
                 <TextBlock x:Name="TranscriptionEngineLabel" VerticalAlignment="Center" Margin="0,0,4,0" />
                 <ComboBox x:Name="TranscriptionProviderCombo" Width="190" SelectionChanged="TranscriptionProviderCombo_SelectionChanged" />
+                <TextBlock x:Name="WhisperModelLabel" VerticalAlignment="Center" Margin="8,0,4,0" Visibility="Collapsed" />
+                <ComboBox x:Name="WhisperModelCombo" Width="190" Visibility="Collapsed" SelectionChanged="WhisperModelCombo_SelectionChanged" />
                 <TextBlock x:Name="GroqModelLabel" VerticalAlignment="Center" Margin="8,0,4,0" Visibility="Collapsed" />
                 <ComboBox x:Name="GroqModelCombo" Width="180" Visibility="Collapsed" SelectionChanged="GroqModelCombo_SelectionChanged" />
             </StackPanel>
+            <TextBlock x:Name="WhisperModelHintText" TextWrapping="Wrap" Foreground="Gray" FontSize="11"
+                       Margin="0,2,0,0" Visibility="Collapsed" />
             <TextBlock x:Name="GroqModelHintText" TextWrapping="Wrap" Foreground="Gray" FontSize="11"
                        Margin="0,2,0,0" Visibility="Collapsed" />
             <StackPanel x:Name="GroqApiKeyPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,4,0,0">
@@ -112,6 +119,15 @@
         </StackPanel>
 
         <TextBlock Grid.Row="8" x:Name="StatusText" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+        <Border Grid.Row="10" BorderThickness="0,1,0,0" BorderBrush="#DDDDDD" Padding="0,6,0,0">
+            <StackPanel>
+                <TextBlock x:Name="WarningText" TextWrapping="Wrap" FontSize="11" FontWeight="SemiBold"
+                           Foreground="#C62828" Background="#FDECEA" Padding="6,3" Margin="0,0,0,4"
+                           Visibility="Collapsed" />
+                <TextBlock x:Name="SpeechCheckStatsText" Foreground="Gray" FontSize="11" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
 
         <Expander Grid.Row="9" x:Name="ErrorDetailExpander" VerticalAlignment="Top" Visibility="Collapsed">
             <StackPanel>

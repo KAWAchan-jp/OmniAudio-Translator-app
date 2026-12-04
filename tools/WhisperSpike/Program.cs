@@ -23,7 +23,7 @@ internal static class Program
 
         var modelManager = new WhisperModelManager();
         Console.WriteLine("モデルを確認中（未取得の場合は初回のみ自動ダウンロード）...");
-        string modelPath = await modelManager.EnsureModelAsync();
+        string modelPath = await modelManager.EnsureModelAsync(WhisperModelCatalog.DefaultModelId);
         Console.WriteLine($"モデル: {modelPath}");
 
         using var provider = new WhisperNetProvider(modelPath);

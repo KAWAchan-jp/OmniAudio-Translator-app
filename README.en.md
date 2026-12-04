@@ -2,12 +2,15 @@
 
 **English** | [日本語](README.md)
 
+<img src="assets/icon.png" width="112" height="112" alt="OmniAudio Translator icon">
+
 A Windows desktop app that captures audio from any application (process) in real time, transcribes it locally, translates it, and displays the result as a subtitle overlay.
 
 ![Capturing audio from a game and showing the translated subtitle overlay](assets/screenshot.png)
 
 - Audio capture: Windows Process Loopback Capture API (`ActivateAudioInterfaceAsync` + `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`)
 - Speech recognition: built-in [Whisper.net](https://github.com/sandroandrade/Whisper.net) (default; no external Python process, model downloaded automatically on first launch). Groq's cloud Whisper is also available for weak GPUs (API key required)
+- Speech detection: built-in Silero VAD skips chunks that contain only sound effects or BGM. When a chunk contains only some speech, just the speech is isolated before recognition, so game audio does not turn into meaningless subtitles (first run downloads a small VAD model)
 - Translation: Google Translate (free, no API key required) / DeepL / Gemini
 - Display: click-through subtitle overlay (font size, color, and background opacity are configurable)
 - UI: Japanese / English
@@ -51,6 +54,19 @@ dotnet publish src/OmniAudioTranslator.App/OmniAudioTranslator.App.csproj `
 
 The default is the built-in Whisper.net, which works without extra configuration. If your GPU is weak or you prefer not to use the local GPU, select "Groq (Cloud)" as the recognition engine and enter a Groq API key.
 
+#### Built-in Whisper models (default `large-v3-turbo`)
+
+When "Built-in Whisper (Local)" is selected, a model selector and its recommended GPU memory appear next to the engine selector. The chosen model is downloaded automatically on first use. If you have no GPU or not enough memory, pick a lighter model (it still runs on CPU, just slower).
+
+| Model | Recommended GPU memory | Notes |
+|---|---|---|
+| `large-v3-turbo` (default) | 6GB+ | Fast and accurate; best for conversation and live subtitles |
+| `large-v3` | 10GB+ | Most accurate but slow; best for hard-to-hear audio and technical terms |
+| `medium` | 5GB+ | Balanced accuracy and speed |
+| `small` | 2GB+ | Light and less accurate; for GPUs with little memory |
+
+#### Groq models
+
 - `whisper-large-v3-turbo`: fast and low-cost (default), best for conversation and live subtitles
 - `whisper-large-v3`: more accurate but slower and costlier, best for hard-to-hear audio and technical terms
 
@@ -70,6 +86,8 @@ When Groq is selected, each audio chunk (WAV) is sent to the Groq API (`https://
 
 The list is shown as `[exe.exe]: title`. Register words under "Highlight keywords" to highlight rows whose title or process name contains them (case-insensitive) with a pale yellow background and bold text. Press Enter or click "Add" to register a keyword, and click "×" on a chip to remove it. If no keywords are registered, the list is displayed normally. The settings are saved.
 
+The "Follow the selected window" checkbox at the bottom left (on by default) keeps the subtitle overlay inside the selected window and follows it as it moves, resizes, or minimizes. Turn it off to place the overlay freely as before.
+
 ![Window picker](assets/screenshot-window-picker.png)
 
 To use DeepL or Gemini, enter the corresponding API key in the app.
@@ -87,7 +105,9 @@ dotnet test tests/OmniAudioTranslator.Core.Tests/OmniAudioTranslator.Core.Tests.
 - This is because the Windows audio capture API only supports isolation at the application (process) level. Regular desktop apps such as games, VLC, Spotify, and standalone radio apps run audio in their own processes, so they can be captured separately
 - Speech recognition runs locally by default (built-in Whisper). When Groq is selected, audio data is sent to Groq's cloud. Use the built-in Whisper if you are offline or do not want audio sent externally. Groq's free tier is rate-limited
 - For translation, the recognized text is sent to the selected translation provider
+- The speech detector (Silero VAD) only decides whether a chunk contains speech. Dialogue and sound effects inside the same chunk cannot be separated, so overlapping effects can still cause misrecognition
 - The subtitle overlay is displayed on screen (it may not appear above exclusive fullscreen applications)
+- "Follow the selected window" works by polling the window position and nudging the overlay. Apps running elevated (as administrator) and exclusive-fullscreen games may not be followed. If the target window is narrower than the overlay, the overflow is pinned to the target's left edge
 
 ## License
 

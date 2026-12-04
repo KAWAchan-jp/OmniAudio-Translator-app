@@ -41,6 +41,10 @@ public static class Strings
         ["session.recognizing"] = ("音声を認識中...", "Recognizing audio..."),
         ["session.stopped"] = ("停止しました", "Stopped"),
         ["session.silence_skipped"] = ("無音チャンクをスキップ ({0}%)", "Silent chunk skipped ({0}%)"),
+        ["session.vad_failed"] = ("発話検出（VAD）でエラー: {0}", "Voice activity detection (VAD) error: {0}"),
+        ["session.speech_extraction_failed"] = (
+            "発話区間の切り出しに失敗したため、チャンク全体で認識します",
+            "Failed to isolate speech; recognizing the whole chunk instead"),
         ["session.chunk_dropped_busy"] = ("前のチャンクを処理中のため、このチャンクは間引きました", "Previous chunk is still processing; this chunk was dropped"),
         ["session.recognizing_chunk"] = ("音声チャンクを認識中 ({0}KB)...", "Recognizing audio chunk ({0}KB)..."),
         ["session.recognizing_chunk_amplified"] = (
@@ -50,6 +54,18 @@ public static class Strings
         ["session.hallucination_discarded"] = ("ハルシネーションらしい認識結果を破棄しました", "Discarded a likely hallucinated recognition result"),
         ["session.translating"] = ("翻訳中...", "Translating..."),
         ["session.translation_rate_limited"] = ("翻訳がレート制限されました。認識結果のみ表示します", "Translation was rate-limited. Showing recognition result only"),
+        ["session.warning_rate_limited_cooldown"] = (
+            "翻訳がレート制限されました（429）。{0} 秒間リクエストを止めてから再試行します。DeepL / Gemini への切り替えも検討してください。",
+            "Translation was rate-limited (429). Retrying after a {0}-second pause. Consider switching to DeepL / Gemini."),
+        ["session.warning_cooldown"] = (
+            "レート制限のため翻訳を待機中です（残り {0} 秒）。",
+            "Waiting out a rate limit before translating again ({0} s remaining)."),
+        ["session.translation_skipped_cooldown"] = (
+            "レート制限のため翻訳をスキップしています",
+            "Skipped translation due to rate limiting"),
+        ["session.warning_translation_error"] = (
+            "翻訳でエラーが発生しています: {0}",
+            "Translation is failing: {0}"),
         ["session.translation_error"] = ("翻訳エラー: {0}。認識結果のみ表示します", "Translation error: {0}. Showing recognition result only"),
         ["session.result_shown"] = ("認識結果を表示しました", "Recognition result shown"),
         ["session.recognition_error"] = ("認識エラー: {0}", "Recognition error: {0}"),
@@ -77,6 +93,11 @@ public static class Strings
         ["transcription.groq_error"] = ("Groqがエラーを返しました ({0}): {1}", "Groq returned an error ({0}): {1}"),
         ["transcription.groq_network_error"] = ("Groqへの通信に失敗しました: {0}", "Failed to communicate with Groq: {0}"),
         ["transcription.groq_invalid_response"] = ("Groqの応答を解析できませんでした: {0}", "Could not parse the Groq response: {0}"),
+        ["whisper_model.large_v3_turbo_label"] = ("large-v3-turbo（高速・高精度）", "large-v3-turbo (Fast, accurate)"),
+        ["whisper_model.large_v3_label"] = ("large-v3（最高精度・低速）", "large-v3 (Most accurate, slow)"),
+        ["whisper_model.medium_label"] = ("medium（中精度）", "medium (Balanced)"),
+        ["whisper_model.small_label"] = ("small（軽量・低精度）", "small (Light, less accurate)"),
+        ["whisper_model.vram_recommended"] = ("推奨GPUメモリ: {0}GB以上", "Recommended GPU memory: {0}GB+"),
         ["groq_model.turbo_label"] = ("whisper-large-v3-turbo（高速）", "whisper-large-v3-turbo (Fast)"),
         ["groq_model.large_label"] = ("whisper-large-v3（高精度）", "whisper-large-v3 (Accurate)"),
         ["groq_model.turbo_hint"] = (
@@ -110,6 +131,7 @@ public static class Strings
         ["mainwindow.label_api_key_groq"] = ("Groq APIキー:", "Groq API key:"),
         ["mainwindow.label_transcription_engine"] = ("認識エンジン:", "Recognition engine:"),
         ["mainwindow.label_groq_model"] = ("Groqモデル:", "Groq model:"),
+        ["mainwindow.label_whisper_model"] = ("モデル:", "Model:"),
         ["mainwindow.groq_key_required"] = (
             "Groqを選んだ場合はAPIキーを入力してください（GPU負荷を避けたいときはGroq、オフラインなら内蔵Whisperを選べます）",
             "Please enter the Groq API key when Groq is selected (use Groq to avoid GPU load, built-in Whisper for offline use)"),
@@ -123,8 +145,11 @@ public static class Strings
         ["mainwindow.label_chunk_interval"] = ("チャンク間隔:", "Chunk interval:"),
         ["mainwindow.chunk_interval_value"] = ("{0}秒", "{0}s"),
         ["mainwindow.chunk_interval_hint"] = (
-            "短くすると字幕の反応は速くなりますが、認識精度が下がったりCPU負荷で間引き（チャンクのスキップ）が増えたりします。長くすると精度は上がりますが反応が遅くなります。",
+            "短くするほど字幕は早く出ますが、認識精度が落ちたりCPU負荷でチャンクが間引かれたりします。長くすると精度は上がりますが反応は遅くなります。",
             "Shorter intervals make subtitles appear faster, but recognition accuracy may drop and more chunks may be skipped under CPU load. Longer intervals improve accuracy at the cost of responsiveness."),
+        ["mainwindow.chunk_interval_hint_gemini"] = (
+            "Geminiのレート制限（無料枠は毎分10リクエスト）を超えないよう、チャンク間隔は8秒以上に制限しています。",
+            "To stay within Gemini's rate limit (10 requests per minute on the free tier), the chunk interval is limited to 8 seconds or more."),
 
         ["mainwindow.label_vad_threshold"] = ("発話のしきい値:", "Speech threshold:"),
         ["mainwindow.vad_threshold_value"] = ("{0}%", "{0}%"),
@@ -134,8 +159,18 @@ public static class Strings
         ["mainwindow.vad_threshold_save_failed"] = ("発話しきい値の保存に失敗しました: {0}", "Failed to save speech threshold: {0}"),
 
         ["mainwindow.reset_to_default"] = ("既定値に戻す（{0}）", "Reset to default ({0})"),
-        ["mainwindow.reset_chunk_interval_tooltip"] = ("チャンク間隔を既定の6秒に戻します", "Reset the chunk interval to the default of 6 seconds"),
+        ["mainwindow.reset_chunk_interval_tooltip"] = ("チャンク間隔を既定の{0}秒に戻します", "Reset the chunk interval to the default of {0} seconds"),
         ["mainwindow.reset_vad_threshold_tooltip"] = ("発話のしきい値を既定の2%に戻します", "Reset the speech threshold to the default of 2%"),
+
+        ["mainwindow.speech_stats"] = (
+            "発話検出（VAD）: 対象チャンク {0} 件 / 非発話スキップ {1} 件（{2:0.#}%）",
+            "Speech detection (VAD): {0} chunks checked / {1} skipped as non-speech ({2:0.#}%)"),
+        ["mainwindow.speech_stats_idle"] = (
+            "発話検出（VAD）: 開始すると、効果音・BGMだけのチャンクを何件スキップしたかをここに表示します",
+            "Speech detection (VAD): start capture to see how many sound-effect/BGM-only chunks were skipped here"),
+        ["mainwindow.speech_stats_disabled"] = (
+            "発話検出（VAD）: 無効（全チャンクを認識します）",
+            "Speech detection (VAD): disabled (every chunk is recognized)"),
 
         ["mainwindow.button_select_window"] = ("ウィンドウを選択...", "Select window..."),
         ["mainwindow.button_start"] = ("開始", "Start"),
@@ -145,7 +180,7 @@ public static class Strings
         ["translation_provider.none"] = ("なし（認識結果のみ）", "None (recognition only)"),
         ["translation_provider.google_free"] = ("Google翻訳（無料）", "Google Translate (Free)"),
         ["translation_provider.deepl"] = ("DeepL", "DeepL"),
-        ["translation_provider.gemini"] = ("Gemini (gemini-4-hydrogen, Low)", "Gemini (gemini-4-hydrogen, Low)"),
+        ["translation_provider.gemini"] = ("Gemini (gemini-3.5-flash-lite, Low)", "Gemini (gemini-3.5-flash-lite, Low)"),
 
         // 言語名(元言語/宛先言語セレクター共通)
         ["language.auto"] = ("自動判定", "Auto-detect"),
@@ -196,5 +231,6 @@ public static class Strings
             "タイトルまたはプロセス名に含まれる言葉を部分一致（大文字小文字を区別しない）で強調します。Enterキーでも追加できます。",
             "Words contained in the title or process name are highlighted as a case-insensitive partial match. Press Enter to add."),
         ["window_picker.keyword_save_failed"] = ("キーワードの保存に失敗しました: {0}", "Failed to save keywords: {0}"),
+        ["window_picker.follow_window"] = ("選択したウィンドウに追従", "Follow the selected window"),
     };
 }

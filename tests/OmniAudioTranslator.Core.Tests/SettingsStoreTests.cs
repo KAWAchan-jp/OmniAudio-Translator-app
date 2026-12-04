@@ -250,6 +250,59 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void LoadFollowSelectedWindow_NoFileYet_ReturnsTrue()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
+        var store = new SettingsStore(path);
+
+        Assert.True(store.LoadFollowSelectedWindow());
+    }
+
+    [Fact]
+    public void SaveThenLoadFollowSelectedWindow_RoundTrips()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
+        try
+        {
+            var store = new SettingsStore(path);
+
+            store.SaveFollowSelectedWindow(false);
+
+            Assert.False(store.LoadFollowSelectedWindow());
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
+    public void SaveFollowSelectedWindow_DoesNotClobberOtherSettings()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
+        try
+        {
+            var store = new SettingsStore(path);
+            store.SaveChunkMillis(3000);
+
+            store.SaveFollowSelectedWindow(false);
+
+            Assert.Equal(3000, store.LoadChunkMillis());
+            Assert.False(store.LoadFollowSelectedWindow());
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
     public void LoadMainWindowPosition_NoFileYet_ReturnsNull()
     {
         string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
@@ -309,9 +362,10 @@ public class SettingsStoreTests
         string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
         var store = new SettingsStore(path);
 
-        (int providerIndex, string groqModel) = store.LoadTranscriptionSelection();
+        (int providerIndex, string whisperModel, string groqModel) = store.LoadTranscriptionSelection();
 
         Assert.Equal(0, providerIndex);
+        Assert.Equal("large-v3-turbo", whisperModel);
         Assert.Equal("whisper-large-v3-turbo", groqModel);
     }
 
@@ -323,9 +377,9 @@ public class SettingsStoreTests
         {
             var store = new SettingsStore(path);
 
-            store.SaveTranscriptionSelection(1, "whisper-large-v3");
+            store.SaveTranscriptionSelection(0, "medium", "whisper-large-v3");
 
-            Assert.Equal((1, "whisper-large-v3"), store.LoadTranscriptionSelection());
+            Assert.Equal((0, "medium", "whisper-large-v3"), store.LoadTranscriptionSelection());
         }
         finally
         {
@@ -344,9 +398,9 @@ public class SettingsStoreTests
         {
             var store = new SettingsStore(path);
 
-            store.SaveTranscriptionSelection(9, "unknown-model");
+            store.SaveTranscriptionSelection(9, "unknown-model", "unknown-model");
 
-            Assert.Equal((0, "whisper-large-v3-turbo"), store.LoadTranscriptionSelection());
+            Assert.Equal((0, "large-v3-turbo", "whisper-large-v3-turbo"), store.LoadTranscriptionSelection());
         }
         finally
         {
@@ -366,7 +420,7 @@ public class SettingsStoreTests
             var store = new SettingsStore(path);
             store.SaveApiKey(TranslationApiKeyKind.Groq, "groq-key");
 
-            store.SaveTranscriptionSelection(1, "whisper-large-v3");
+            store.SaveTranscriptionSelection(1, "small", "whisper-large-v3");
 
             Assert.Equal("groq-key", store.LoadApiKey(TranslationApiKeyKind.Groq));
         }

@@ -22,3 +22,24 @@ internal sealed class FakeHttpMessageHandler(HttpStatusCode statusCode, string r
         };
     }
 }
+
+/// <summary>
+/// 呼び出し順に異なる応答を返すハンドラ。プライマリの失敗→フォールバック成功のような
+/// 経路を検証するために使う。
+/// </summary>
+internal sealed class SequencedHttpMessageHandler(params (HttpStatusCode StatusCode, string Body)[] responses)
+    : HttpMessageHandler
+{
+    public List<HttpRequestMessage> Requests { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Requests.Add(request);
+        (HttpStatusCode statusCode, string body) = responses[Requests.Count - 1];
+
+        return Task.FromResult(new HttpResponseMessage(statusCode)
+        {
+            Content = new StringContent(body),
+        });
+    }
+}

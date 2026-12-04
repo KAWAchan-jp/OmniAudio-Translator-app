@@ -56,10 +56,20 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="RefreshButton" Width="80" Margin="0,0,8,0" Click="RefreshButton_Click" />
-            <Button x:Name="SelectButton" Width="80" Margin="0,0,8,0" IsDefault="True" Click="OkButton_Click" />
-            <Button x:Name="CancelButton" Width="80" IsCancel="True" />
-        </StackPanel>
+        <Grid Grid.Row="3" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <CheckBox x:Name="FollowWindowCheck" Grid.Column="0" VerticalAlignment="Center"
+                      Checked="FollowWindowCheck_Changed" Unchecked="FollowWindowCheck_Changed" />
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="RefreshButton" Width="80" Margin="0,0,8,0" Click="RefreshButton_Click" />
+                <Button x:Name="SelectButton" Width="80" Margin="0,0,8,0" IsDefault="True" Click="OkButton_Click" />
+                <Button x:Name="CancelButton" Width="80" IsCancel="True" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

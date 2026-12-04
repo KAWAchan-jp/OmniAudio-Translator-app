@@ -15,7 +15,14 @@ public sealed class WhisperModelManager
         _modelsDirectory = modelsDirectory ?? Path.Combine(AppContext.BaseDirectory, "Models");
     }
 
-    public async Task<string> EnsureModelAsync(GgmlType ggmlType = GgmlType.Small, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// <see cref="WhisperModelCatalog"/>のモデルID(例: <c>large-v3-turbo</c>)でモデルを用意する。
+    /// 未知のIDは既定モデルへフォールバックする(保存済み設定の破損で開始できなくなるのを防ぐ)。
+    /// </summary>
+    public Task<string> EnsureModelAsync(string? modelId, CancellationToken cancellationToken = default) =>
+        EnsureModelAsync(WhisperModelCatalog.Resolve(modelId).GgmlType, cancellationToken);
+
+    public async Task<string> EnsureModelAsync(GgmlType ggmlType, CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(_modelsDirectory);
         string path = Path.Combine(_modelsDirectory, $"ggml-{ToFileSuffix(ggmlType)}.bin");
@@ -37,6 +44,41 @@ public sealed class WhisperModelManager
 
         return path;
     }
+
+    /// <summary>
+    /// Silero VADのGGMLモデル(約2MB)を用意する。<see cref="SileroSpeechGate"/>が非発話チャンクを捨てるために使う。
+    /// 音声認識モデルと同じく初回のみダウンロードし、以降は<c>Models/</c>のキャッシュを使う。
+    /// </summary>
+    public async Task<string> EnsureVadModelAsync(
+        SileroVadType sileroVadType = SileroVadType.V6_2_0,
+        CancellationToken cancellationToken = default)
+    {
+        Directory.CreateDirectory(_modelsDirectory);
+        string path = Path.Combine(_modelsDirectory, $"ggml-silero-vad-{ToVadFileSuffix(sileroVadType)}.bin");
+
+        if (!File.Exists(path))
+        {
+            string tempPath = path + ".download";
+            using (Stream modelStream = await Whisper.net.Ggml.WhisperGgmlDownloader.Default
+                .GetGgmlSileroVadModelAsync(sileroVadType, cancellationToken)
+                .ConfigureAwait(false))
+            using (FileStream fileStream = File.Create(tempPath))
+            {
+                await modelStream.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
+            }
+
+            File.Move(tempPath, path);
+        }
+
+        return path;
+    }
+
+    private static string ToVadFileSuffix(SileroVadType type) => type switch
+    {
+        SileroVadType.V5_1_2 => "v5.1.2",
+        SileroVadType.V6_2_0 => "v6.2.0",
+        _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
+    };
 
     private static string ToFileSuffix(GgmlType type) => type switch
     {

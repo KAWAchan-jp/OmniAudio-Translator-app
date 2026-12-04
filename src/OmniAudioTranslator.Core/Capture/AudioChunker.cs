@@ -15,7 +15,7 @@ public sealed class AudioChunker : IDisposable
     private readonly int _sampleRate;
     private readonly int _channels;
     private readonly int _bitsPerSample;
-    private readonly int _chunkMillis;
+    private int _chunkMillis;
     private readonly LevelMeter _levelMeter;
     private readonly object _lock = new();
     private readonly List<byte> _buffer = [];
@@ -50,15 +50,32 @@ public sealed class AudioChunker : IDisposable
         {
             _buffer.Clear();
             _levelMeter.Reset();
+            _timer = new Timer(_ => Flush(), null, _chunkMillis, _chunkMillis);
         }
-
-        _timer = new Timer(_ => Flush(), null, _chunkMillis, _chunkMillis);
     }
 
     public void Stop()
     {
-        _timer?.Dispose();
-        _timer = null;
+        lock (_lock)
+        {
+            _timer?.Dispose();
+            _timer = null;
+        }
+    }
+
+    /// <summary>
+    /// チャンク間隔を変更する。実行中でも停止・再開始なしで次のタイマー周期から適用される。
+    /// 変更時点でバッファに溜まっている音声は次回のFlushで通常どおり出力される。
+    /// </summary>
+    public void SetChunkMillis(int chunkMillis)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkMillis);
+
+        lock (_lock)
+        {
+            _chunkMillis = chunkMillis;
+            _timer?.Change(chunkMillis, chunkMillis);
+        }
     }
 
     public void AddSamples(ReadOnlySpan<byte> buffer)

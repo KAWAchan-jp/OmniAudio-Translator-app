@@ -17,7 +17,7 @@ public class GeminiTranslationProviderTests
 
         Assert.Equal("こんにちは", result);
         Assert.Contains("key=test-key", handler.LastRequest!.RequestUri!.Query);
-        Assert.Contains("models/gemini-4-hydrogen:generateContent", handler.LastRequest.RequestUri!.ToString());
+        Assert.Contains("models/gemini-3.5-flash-lite:generateContent", handler.LastRequest.RequestUri!.ToString());
         Assert.Contains("Hello", handler.LastRequestBody);
     }
 

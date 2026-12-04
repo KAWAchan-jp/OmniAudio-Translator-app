@@ -6,13 +6,20 @@ namespace OmniAudioTranslator.Core.Translation;
 
 /// <summary>
 /// Gemini API (generateContent, REST)にプロンプトで翻訳を依頼する。
-/// 翻訳は短い応答で十分なため、Gemini 4 系では thinkingLevel を既定で LOW にして
+/// 翻訳は短い応答で十分なため、thinkingLevel を既定で LOW にして
 /// レイテンシとコストを抑える(対応値: LOW/MEDIUM/HIGH/XHIGH。既定はHIGH)。
+/// 既定モデルは無料枠が1日500リクエストの Gemini 3.5 Flash-Lite。
 /// </summary>
 public sealed class GeminiTranslationProvider : ITranslationProvider, IDisposable
 {
-    public const string DefaultModel = "gemini-4-hydrogen";
+    public const string DefaultModel = "gemini-3.5-flash-lite";
     public const string DefaultThinkingLevel = "LOW";
+
+    /// <summary>
+    /// 無料枠の10 RPM(毎分10リクエスト)を超えないための最小チャンク間隔。
+    /// 8秒チャンクなら毎分7.5リクエストになり、再試行分の余裕を残せる。
+    /// </summary>
+    public const int MinimumChunkMillis = 8000;
 
     private readonly string _apiKey;
     private readonly string _model;

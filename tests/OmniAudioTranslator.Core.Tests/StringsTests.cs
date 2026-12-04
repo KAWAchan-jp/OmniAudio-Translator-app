@@ -45,6 +45,29 @@ public class StringsTests
     }
 
     [Fact]
+    public void RateLimitWarning_HasJapaneseAndEnglishText()
+    {
+        // レート制限の警告は消えない色付き表示に使うため、両言語で用意されていることを保証する。
+        Assert.Contains("レート制限", Strings.Format("session.warning_rate_limited_cooldown", 60));
+
+        Strings.CurrentLanguage = AppLanguage.English;
+        Assert.Contains("rate-limited", Strings.Format("session.warning_rate_limited_cooldown", 60));
+        Strings.CurrentLanguage = AppLanguage.Japanese;
+    }
+
+    [Fact]
+    public void CooldownWarning_ShowsRemainingSeconds()
+    {
+        Assert.Contains("30", Strings.Format("session.warning_cooldown", 30));
+    }
+
+    [Fact]
+    public void TranslationErrorWarning_SubstitutesMessage()
+    {
+        Assert.Contains("boom", Strings.Format("session.warning_translation_error", "boom"));
+    }
+
+    [Fact]
     public void SetLanguage_SameValue_DoesNotRaiseLanguageChanged()
     {
         Strings.CurrentLanguage = AppLanguage.Japanese;

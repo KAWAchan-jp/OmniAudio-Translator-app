@@ -1,7 +1,7 @@
 <Project>
 
   <PropertyGroup>
-    <Version>0.2.0</Version>
+    <Version>0.2.11</Version>
     <Company>OmniAudio Translator</Company>
     <Product>OmniAudio Translator</Product>
     <Nullable>enable</Nullable>
