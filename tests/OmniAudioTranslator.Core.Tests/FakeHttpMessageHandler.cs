@@ -3,7 +3,10 @@ using System.Net;
 namespace OmniAudioTranslator.Core.Tests;
 
 /// <summary>翻訳プロバイダのHTTPユニットテスト用。実際にはリクエストを送らず、固定の応答を返す。</summary>
-internal sealed class FakeHttpMessageHandler(HttpStatusCode statusCode, string responseBody) : HttpMessageHandler
+internal sealed class FakeHttpMessageHandler(
+    HttpStatusCode statusCode,
+    string responseBody,
+    IDictionary<string, string>? headers = null) : HttpMessageHandler
 {
     public HttpRequestMessage? LastRequest { get; private set; }
 
@@ -16,10 +19,20 @@ internal sealed class FakeHttpMessageHandler(HttpStatusCode statusCode, string r
             ? null
             : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
-        return new HttpResponseMessage(statusCode)
+        var response = new HttpResponseMessage(statusCode)
         {
             Content = new StringContent(responseBody),
         };
+
+        if (headers is not null)
+        {
+            foreach (KeyValuePair<string, string> header in headers)
+            {
+                response.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+        }
+
+        return response;
     }
 }
 

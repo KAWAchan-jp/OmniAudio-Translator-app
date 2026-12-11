@@ -61,4 +61,35 @@ public class HallucinationFilterTests
     {
         Assert.Equal(expected, HallucinationFilter.SentenceSimilarity(a, b), precision: 5);
     }
+
+    [Theory]
+    [InlineData("Hello, world!", "hello world")]
+    [InlineData("今日はいい天気ですね。", "今日はいい天気ですね")]
+    [InlineData("  Thank you  ", "thank you!")]
+    public void AreNearDuplicate_IgnoresPunctuationCaseAndWhitespace(string a, string b)
+    {
+        Assert.True(HallucinationFilter.AreNearDuplicate(a, b));
+    }
+
+    [Fact]
+    public void AreNearDuplicate_DifferentText_ReturnsFalse()
+    {
+        Assert.False(HallucinationFilter.AreNearDuplicate("今日は晴れです", "明日は雨です"));
+    }
+
+    [Theory]
+    [InlineData("", "abc")]
+    [InlineData("abc", "")]
+    [InlineData("", "")]
+    public void AreNearDuplicate_EmptyText_ReturnsFalse(string a, string b)
+    {
+        Assert.False(HallucinationFilter.AreNearDuplicate(a, b));
+    }
+
+    [Fact]
+    public void AreNearDuplicate_ThresholdIsConfigurable()
+    {
+        Assert.False(HallucinationFilter.AreNearDuplicate("abc", "abd"));
+        Assert.True(HallucinationFilter.AreNearDuplicate("abc", "abd", threshold: 0.6));
+    }
 }

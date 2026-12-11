@@ -11,7 +11,9 @@ Windows 上で任意のアプリ（プロセス）の音声だけをリアルタ
 - 音声キャプチャ: Windows の Process Loopback Capture API（`ActivateAudioInterfaceAsync` + `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`）
 - 音声認識: [Whisper.net](https://github.com/sandroandrade/Whisper.net) をアプリに内蔵（既定。Python などの外部プロセス不要、初回起動時にモデルを自動ダウンロード）。GPU が弱い環境向けに Groq のクラウド Whisper も選択可能（API キーが必要）
 - 発話検出: Silero VAD を内蔵し、効果音や BGM だけの区間は音声認識に回さない。発話が一部だけの区間は、発話部分だけを切り出して認識する（ゲーム配信などで効果音が変な字幕・訳文になるのを防ぐ）
-- 翻訳: Google 翻訳（無料・APIキー不要）/ DeepL / Gemini
+- 翻訳: Google 翻訳（無料・APIキー不要）/ DeepL / Groq（OpenAI互換）/ Gemini
+- 翻訳用語集: 固有名詞・専門用語の訳を固定（Groq/Gemini）
+- Groq翻訳の使用量表示: 残りリクエスト・今分のトークン・セッション消費をフッターに表示
 - 表示: クリックスルー可能な字幕オーバーレイ（フォントサイズ・色・背景の不透明度を変更可能）
 - UI: 日本語 / English 切り替え
 - 設定と API キーは `%AppData%\OmniAudioTranslator\` に保存（API キーは Windows DPAPI で保護）
@@ -90,7 +92,14 @@ Groq を選ぶと、音声チャンク（WAV）が Groq API（`https://api.groq.
 
 ![ウィンドウ選択画面](assets/screenshot-window-picker.png)
 
-DeepL / Gemini を使う場合は、それぞれの API キーを画面に入力してください。
+### 翻訳プロバイダ
+
+- **Google 翻訳（無料）**: API キー不要
+- **DeepL**: DeepL API キーを入力
+- **Groq（OpenAI互換）**: Groq API キーを入力（音声認識と共通）。翻訳モデルを選べる
+- **Gemini**: Gemini API キーを入力
+
+Groq 翻訳では、フッターに残りリクエスト・今分のトークン・セッション消費を表示します。翻訳用語集は「原文=訳語」を1行1項目で入力でき、Groq / Gemini で有効です。
 
 ## テスト
 

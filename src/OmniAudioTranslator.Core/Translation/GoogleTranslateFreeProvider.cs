@@ -29,6 +29,14 @@ public sealed class GoogleTranslateFreeProvider : ITranslationProvider, IDisposa
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
+    /// <summary>
+    /// 非公式エンドポイントの自動アクセス判定を刺激しないための下限。実測では6秒チャンク
+    /// (毎分10リクエスト相当)の運用は問題なく、連打(200ms間隔)でも429→IPブロックが発生したため、
+    /// 現行運用と同率の6秒を早期チャンク確定の頻度上限にする。
+    /// <seealso cref="ITranslationProvider.MinimumChunkMillis"/>
+    /// </summary>
+    public int MinimumChunkMillis => 6000;
+
     // プライマリがレート制限・ブロックを受けたら、以降はこのインスタンスではプライマリを試さない。
     // ブロックは数十分単位で続くうえ、毎チャンクで叩き直すとブロックを延長するだけだから。
     // セッションを停止→開始すると新しいインスタンスになり、プライマリを再試行する。

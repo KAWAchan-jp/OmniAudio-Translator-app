@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using OmniAudioTranslator.Core.Groq;
 using OmniAudioTranslator.Core.Transcription;
 
 namespace OmniAudioTranslator.Core.Tests;
@@ -98,6 +99,49 @@ public class GroqTranscriptionProviderTests
 
         Assert.Contains("name=language", handler.LastRequestBody);
         Assert.Contains("ja", handler.LastRequestBody);
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_CapturesGroqRateLimitHeaders()
+    {
+        var handler = new FakeHttpMessageHandler(
+            HttpStatusCode.OK,
+            """{"text":"ok"}""",
+            new Dictionary<string, string>
+            {
+                ["x-ratelimit-limit-requests"] = "2000",
+                ["x-ratelimit-remaining-requests"] = "1998",
+                ["x-ratelimit-reset-requests"] = "30s",
+            });
+        using var provider = new GroqTranscriptionProvider("test-key", httpClient: new HttpClient(handler));
+
+        GroqRateLimitSnapshot? received = null;
+        provider.RateLimitUpdated += snapshot => received = snapshot;
+
+        await provider.TranscribeAsync(WavStream(), "ja");
+
+        Assert.NotNull(provider.LastRateLimit);
+        Assert.Equal(1998, provider.LastRateLimit!.Value.RemainingRequests);
+        Assert.NotNull(received);
+        Assert.Equal(1998, received!.Value.RemainingRequests);
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_AccumulatesAudioSeconds()
+    {
+        var handler = new FakeHttpMessageHandler(
+            HttpStatusCode.OK,
+            """{"text":"ok","usage":{"seconds":6.5}}""");
+        using var provider = new GroqTranscriptionProvider("test-key", httpClient: new HttpClient(handler));
+
+        GroqTokenUsage? received = null;
+        provider.UsageUpdated += usage => received = usage;
+
+        await provider.TranscribeAsync(WavStream(), "ja");
+
+        Assert.Equal(6.5, provider.SessionUsage.AudioSeconds, 3);
+        Assert.NotNull(received);
+        Assert.Equal(6.5, received!.Value.AudioSeconds, 3);
     }
 
     [Fact]

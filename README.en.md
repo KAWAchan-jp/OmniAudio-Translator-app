@@ -11,7 +11,9 @@ A Windows desktop app that captures audio from any application (process) in real
 - Audio capture: Windows Process Loopback Capture API (`ActivateAudioInterfaceAsync` + `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`)
 - Speech recognition: built-in [Whisper.net](https://github.com/sandroandrade/Whisper.net) (default; no external Python process, model downloaded automatically on first launch). Groq's cloud Whisper is also available for weak GPUs (API key required)
 - Speech detection: built-in Silero VAD skips chunks that contain only sound effects or BGM. When a chunk contains only some speech, just the speech is isolated before recognition, so game audio does not turn into meaningless subtitles (first run downloads a small VAD model)
-- Translation: Google Translate (free, no API key required) / DeepL / Gemini
+- Translation: Google Translate (free, no API key required) / DeepL / Groq (OpenAI-compatible) / Gemini
+- Translation glossary: fixes the translations of names and technical terms (Groq/Gemini)
+- Groq translation usage: shows remaining requests, tokens for the current minute, and session usage in the footer
 - Display: click-through subtitle overlay (font size, color, and background opacity are configurable)
 - UI: Japanese / English
 - Settings and API keys are stored in `%AppData%\OmniAudioTranslator\` (API keys are protected with Windows DPAPI)
@@ -90,7 +92,14 @@ The "Follow the selected window" checkbox at the bottom left (on by default) kee
 
 ![Window picker](assets/screenshot-window-picker.png)
 
-To use DeepL or Gemini, enter the corresponding API key in the app.
+### Translation providers
+
+- **Google Translate (free)**: no API key required
+- **DeepL**: enter a DeepL API key
+- **Groq (OpenAI-compatible)**: enter a Groq API key (shared with speech recognition). You can choose the translation model
+- **Gemini**: enter a Gemini API key
+
+Groq translation shows remaining requests, tokens for the current minute, and session usage in the footer. The translation glossary accepts one `source=target` entry per line and is supported by Groq/Gemini.
 
 ## Tests
 

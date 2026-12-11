@@ -78,6 +78,51 @@ public class LevelMeterTests
 
         Assert.False(meter.HadSpeech);
         Assert.Equal(0, meter.MaxLevel);
+        Assert.Equal(0, meter.TrailingSilenceMillis);
+    }
+
+    [Fact]
+    public void TrailingSilenceMillis_AccumulatesWhileBelowThreshold()
+    {
+        var meter = new LevelMeter(thresholdPercent: 10);
+
+        // 3200バイト = 1600サンプル = 100ms分の無音(既定サンプルレート16kHz)。
+        meter.ProcessSamples(new byte[3200]);
+
+        Assert.Equal(100, meter.TrailingSilenceMillis);
+    }
+
+    [Fact]
+    public void TrailingSilenceMillis_ResetsWhenSpeechObserved()
+    {
+        var meter = new LevelMeter(thresholdPercent: 10);
+        meter.ProcessSamples(new byte[3200]); // 無音100ms
+        meter.ProcessSamples(ToLittleEndianBytes(short.MaxValue)); // 発話
+
+        Assert.Equal(0, meter.TrailingSilenceMillis);
+    }
+
+    [Fact]
+    public void TrailingSilenceMillis_MeasuresTimeSinceLastSpeech()
+    {
+        var meter = new LevelMeter(thresholdPercent: 10);
+        meter.ProcessSamples(ToLittleEndianBytes(short.MaxValue)); // 発話
+
+        // 発話の後に3200バイト(100ms)の無音が続いた。
+        meter.ProcessSamples(new byte[3200]);
+
+        Assert.Equal(100, meter.TrailingSilenceMillis);
+    }
+
+    [Fact]
+    public void TrailingSilenceMillis_RespectsChannels()
+    {
+        // ステレオ: 6400バイト = 1600フレーム = 100ms。チャネル数で割らないと200msになる。
+        var meter = new LevelMeter(thresholdPercent: 10, sampleRate: 16000, channels: 2);
+
+        meter.ProcessSamples(new byte[6400]);
+
+        Assert.Equal(100, meter.TrailingSilenceMillis);
     }
 
     private static byte[] ToLittleEndianBytes(short sample) =>

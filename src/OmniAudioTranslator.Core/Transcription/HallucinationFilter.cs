@@ -92,6 +92,22 @@ public static class HallucinationFilter
         return (double)same / len;
     }
 
+    /// <summary>
+    /// 直前の字幕と実質同じ内容かを判定する。句読点・空白・大文字小文字の差は無視する。
+    /// 連続する同一内容の字幕が二重に表示されるのを防ぐために使う。
+    /// </summary>
+    public static bool AreNearDuplicate(string previous, string current, double threshold = 0.95)
+    {
+        string a = Normalize(previous);
+        string b = Normalize(current);
+        if (a.Length == 0 || b.Length == 0)
+        {
+            return false;
+        }
+
+        return SentenceSimilarity(a, b) >= threshold;
+    }
+
     private static string Normalize(string text)
     {
         Span<char> buffer = stackalloc char[text.Length];

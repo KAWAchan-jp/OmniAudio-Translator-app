@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using OmniAudioTranslator.Core.Groq;
 using OmniAudioTranslator.Core.Localization;
 using OmniAudioTranslator.Core.Translation;
 
@@ -11,7 +12,7 @@ namespace OmniAudioTranslator.Core.Transcription;
 /// 内蔵Whisper.netと違いGPUを使わないため、GPUが弱い/使いたくない環境向けの選択肢として提供する。
 /// 入力は<c>AudioChunker</c>が生成したWAVをそのまま送る(Groq側が内部でリサンプルするため、こちらでの変換は不要)。
 /// </summary>
-public sealed class GroqTranscriptionProvider : ITranscriptionProvider, IDisposable
+public sealed class GroqTranscriptionProvider : ITranscriptionProvider, IGroqRateLimitSource, IDisposable
 {
     public const string DefaultModel = "whisper-large-v3-turbo";
 
@@ -43,6 +44,14 @@ public sealed class GroqTranscriptionProvider : ITranscriptionProvider, IDisposa
 
     public string Model => _model;
 
+    public GroqRateLimitSnapshot? LastRateLimit { get; private set; }
+
+    public GroqTokenUsage SessionUsage { get; private set; }
+
+    public event Action<GroqRateLimitSnapshot>? RateLimitUpdated;
+
+    public event Action<GroqTokenUsage>? UsageUpdated;
+
     public async Task<TranscriptionResult> TranscribeAsync(Stream wavStream, string language = "auto", CancellationToken cancellationToken = default)
     {
         byte[] audio = await ReadAllBytesAsync(wavStream, cancellationToken).ConfigureAwait(false);
@@ -69,6 +78,14 @@ public sealed class GroqTranscriptionProvider : ITranscriptionProvider, IDisposa
         {
             using HttpResponseMessage response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
+            // 429でもヘッダーは付くため、ステータス判定より先に残量を拾う。
+            GroqRateLimitSnapshot? rateLimit = GroqRateLimitSnapshot.FromHeaders(response.Headers);
+            if (rateLimit is not null)
+            {
+                LastRateLimit = rateLimit;
+                RateLimitUpdated?.Invoke(rateLimit.Value);
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -108,7 +125,7 @@ public sealed class GroqTranscriptionProvider : ITranscriptionProvider, IDisposa
         return buffer.ToArray();
     }
 
-    private static TranscriptionResult Parse(string body)
+    private TranscriptionResult Parse(string body)
     {
         try
         {
@@ -133,6 +150,13 @@ public sealed class GroqTranscriptionProvider : ITranscriptionProvider, IDisposa
                         TimeSpan.FromSeconds(GetDouble(segment, "end")),
                         GetString(segment, "text")));
                 }
+            }
+
+            GroqTokenUsage usage = GroqTokenUsage.FromJson(root);
+            if (usage.TotalTokens > 0 || usage.AudioSeconds > 0)
+            {
+                SessionUsage = SessionUsage.Add(usage);
+                UsageUpdated?.Invoke(SessionUsage);
             }
 
             return new TranscriptionResult(text.Trim(), language, segments);

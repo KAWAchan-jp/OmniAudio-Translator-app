@@ -77,6 +77,24 @@ public class GeminiTranslationProviderTests
     }
 
     [Fact]
+    public async Task TranslateAsync_IncludesGlossaryInPromptAndCacheKey()
+    {
+        var handler = new FakeHttpMessageHandler(
+            HttpStatusCode.OK,
+            """{"candidates":[{"content":{"parts":[{"text":"こんにちは"}]}}]}""");
+        using var provider = new GeminiTranslationProvider(
+            "test-key",
+            httpClient: new HttpClient(handler),
+            glossary: "Jon Snow=John Snow");
+
+        await provider.TranslateAsync("Hello", "ja");
+
+        Assert.Contains("Jon Snow=John Snow", handler.LastRequestBody);
+        Assert.Contains("glossary", handler.LastRequestBody);
+        Assert.Contains("Jon Snow", provider.CacheKey);
+    }
+
+    [Fact]
     public async Task TranslateAsync_TooManyRequests_ThrowsWithIsRateLimitedTrue()
     {
         var handler = new FakeHttpMessageHandler(HttpStatusCode.TooManyRequests, "{}");

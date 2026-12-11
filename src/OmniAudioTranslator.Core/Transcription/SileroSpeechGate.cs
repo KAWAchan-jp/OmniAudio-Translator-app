@@ -26,8 +26,12 @@ public sealed class SileroSpeechGate : IDisposable
     /// <summary>Silero VADの発話判定しきい値(確率)。</summary>
     public const float DefaultThreshold = 0.5f;
 
-    /// <summary>これ未満しか発話が無いチャンクは非発話として扱う。</summary>
-    public static readonly TimeSpan DefaultMinimumSpeechDuration = TimeSpan.FromMilliseconds(300);
+    /// <summary>
+    /// これ未満しか発話が無いチャンクは非発話として扱う。300msでは「はい」「うん」等の短い相づちや
+    /// 語頭の一音が落ちていたため150msへ下げる。誤検出(効果音の一瞬の破裂音)は後段の
+    /// <see cref="HallucinationFilter"/>と正規化で抑える方針。
+    /// </summary>
+    public static readonly TimeSpan DefaultMinimumSpeechDuration = TimeSpan.FromMilliseconds(150);
 
     private readonly WhisperVadFactory _factory;
     private readonly WhisperVadProcessor _processor;

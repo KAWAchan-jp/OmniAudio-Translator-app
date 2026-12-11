@@ -19,11 +19,18 @@ public sealed class GeminiTranslationProvider : ITranslationProvider, IDisposabl
     /// 無料枠の10 RPM(毎分10リクエスト)を超えないための最小チャンク間隔。
     /// 8秒チャンクなら毎分7.5リクエストになり、再試行分の余裕を残せる。
     /// </summary>
-    public const int MinimumChunkMillis = 8000;
+    public const int RateLimitChunkMillis = 8000;
+
+    /// <summary>早期チャンク確定が無料枠のレート制限を超えないようにする下限。<seealso cref="ITranslationProvider.MinimumChunkMillis"/>。</summary>
+    public int MinimumChunkMillis => RateLimitChunkMillis;
+
+    /// <summary>キャッシュはモデル・thinkingLevel・用語集が変わると別物として扱う。</summary>
+    public string CacheKey => $"Gemini:{_model}:{_thinkingLevel}:{_glossary}";
 
     private readonly string _apiKey;
     private readonly string _model;
     private readonly string _thinkingLevel;
+    private readonly string _glossary;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
@@ -31,11 +38,13 @@ public sealed class GeminiTranslationProvider : ITranslationProvider, IDisposabl
         string apiKey,
         string model = DefaultModel,
         HttpClient? httpClient = null,
-        string thinkingLevel = DefaultThinkingLevel)
+        string thinkingLevel = DefaultThinkingLevel,
+        string? glossary = null)
     {
         _apiKey = apiKey;
         _model = model;
         _thinkingLevel = string.IsNullOrWhiteSpace(thinkingLevel) ? DefaultThinkingLevel : thinkingLevel;
+        _glossary = TranslationGlossary.Normalize(glossary);
         _ownsHttpClient = httpClient is null;
         _httpClient = httpClient ?? new HttpClient();
     }
@@ -44,6 +53,11 @@ public sealed class GeminiTranslationProvider : ITranslationProvider, IDisposabl
     {
         string endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{_model}:generateContent?key={Uri.EscapeDataString(_apiKey)}";
         string prompt = $"Translate the following text to {targetLanguage}. Output only the translated text, with no explanation, no quotes, and no additional commentary.\n\n{text}";
+        string glossaryInstruction = TranslationGlossary.BuildSystemInstruction(_glossary);
+        if (glossaryInstruction.Length > 0)
+        {
+            prompt = glossaryInstruction + "\n\n" + prompt;
+        }
 
         var payload = new
         {

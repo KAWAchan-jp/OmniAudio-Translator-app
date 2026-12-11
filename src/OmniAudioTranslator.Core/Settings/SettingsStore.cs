@@ -2,6 +2,7 @@ using System.Text.Json;
 using OmniAudioTranslator.Core.Capture;
 using OmniAudioTranslator.Core.Localization;
 using OmniAudioTranslator.Core.Transcription;
+using OmniAudioTranslator.Core.Translation;
 
 namespace OmniAudioTranslator.Core.Settings;
 
@@ -62,6 +63,26 @@ public sealed class SettingsStore
     }
 
     /// <summary>
+    /// 発話終了と判定する末尾無音の時間(ミリ秒)を返す。0は早期チャンク確定を無効化
+    /// (従来のタイマー周期のみ)する保険。範囲外の値は既定値へフォールバックする。
+    /// </summary>
+    public int LoadEndOfSpeechSilenceMillis()
+    {
+        AppConfig config = ReadConfig();
+        return config.EndOfSpeechSilenceMillis is >= 0 and <= 10000
+            ? config.EndOfSpeechSilenceMillis
+            : AudioChunker.DefaultEndOfSpeechSilenceMillis;
+    }
+
+    /// <summary>発話終了判定の末尾無音時間(ミリ秒)を保存する。0-10000にクランプする。</summary>
+    public void SaveEndOfSpeechSilenceMillis(int millis)
+    {
+        AppConfig config = ReadConfig();
+        config.EndOfSpeechSilenceMillis = Math.Clamp(millis, 0, 10000);
+        WriteConfig(config);
+    }
+
+    /// <summary>
     /// 発話ありと判定するピーク閾値(%)を返す。配信音量が小さい環境では低い値にする必要がある。
     /// 正規化(AudioNormalizer)で増幅する前提のため、既定値は低めの2%。
     /// </summary>
@@ -116,6 +137,8 @@ public sealed class SettingsStore
     public (string SourceLanguage, string TargetLanguage, int TranslationProviderIndex) LoadTranslationSelections()
     {
         AppConfig config = ReadConfig();
+        bool migrated = false;
+
         if (config.TranslationProviderSelectionVersion == 0)
         {
             // 旧構成: 0=なし, 1=Google無料, 2=Google Cloud, 3=DeepL, 4=Gemini。
@@ -126,8 +149,34 @@ public sealed class SettingsStore
                 4 => 3,
                 _ => config.TranslationProviderIndex,
             };
+            config.TranslationProviderSelectionVersion = 1;
+            migrated = true;
         }
-        return (config.SourceLanguage, config.TargetLanguage, config.TranslationProviderIndex);
+
+        if (config.TranslationProviderSelectionVersion == 1)
+        {
+            // v0.3.3でGeminiをコンボ最下部へ移動: 3=Groq, 4=Gemini。
+            // 旧v1は 3=Gemini, 4=Groq なので入れ替える。
+            config.TranslationProviderIndex = config.TranslationProviderIndex switch
+            {
+                3 => 4,
+                4 => 3,
+                _ => config.TranslationProviderIndex,
+            };
+            config.TranslationProviderSelectionVersion = 2;
+            migrated = true;
+        }
+
+        if (migrated)
+        {
+            // 次回起動で再変換されないよう、変換後の番号とバージョンを保存する。
+            WriteConfig(config);
+        }
+
+        int providerIndex = config.TranslationProviderIndex is >= 0 and <= 4
+            ? config.TranslationProviderIndex
+            : 0;
+        return (config.SourceLanguage, config.TargetLanguage, providerIndex);
     }
 
     /// <summary>元言語・宛先言語・翻訳プロバイダの選択状態をまとめて保存する。</summary>
@@ -137,7 +186,7 @@ public sealed class SettingsStore
         config.SourceLanguage = sourceLanguage;
         config.TargetLanguage = targetLanguage;
         config.TranslationProviderIndex = translationProviderIndex;
-        config.TranslationProviderSelectionVersion = 1;
+        config.TranslationProviderSelectionVersion = 2;
         WriteConfig(config);
     }
 
@@ -166,6 +215,44 @@ public sealed class SettingsStore
         config.GroqModel = GroqTranscriptionProvider.SupportedModels.Contains(groqModel)
             ? groqModel
             : GroqTranscriptionProvider.DefaultModel;
+        WriteConfig(config);
+    }
+
+    /// <summary>Groq翻訳（OpenAI互換チャット）のモデルIDを返す。未知の値は既定へフォールバックする。</summary>
+    public string LoadGroqTranslationModel() => GroqChatModelCatalog.Resolve(ReadConfig().GroqTranslationModel);
+
+    /// <summary>Groq翻訳のモデルIDを保存する。</summary>
+    public void SaveGroqTranslationModel(string model)
+    {
+        AppConfig config = ReadConfig();
+        config.GroqTranslationModel = GroqChatModelCatalog.Resolve(model);
+        WriteConfig(config);
+    }
+
+    /// <summary>翻訳用語集を返す。空行・余分な空白は正規化して返す。</summary>
+    public string LoadTranslationGlossary() => TranslationGlossary.Normalize(ReadConfig().TranslationGlossary);
+
+    /// <summary>翻訳用語集を保存する。</summary>
+    public void SaveTranslationGlossary(string glossary)
+    {
+        AppConfig config = ReadConfig();
+        config.TranslationGlossary = TranslationGlossary.Normalize(glossary);
+        WriteConfig(config);
+    }
+
+    /// <summary>初期プロンプトの有効/無効と用語テキストを返す。</summary>
+    public (bool Enabled, string Text) LoadInitialPrompt()
+    {
+        AppConfig config = ReadConfig();
+        return (config.InitialPromptEnabled, WhisperPrompt.Normalize(config.InitialPrompt) ?? string.Empty);
+    }
+
+    /// <summary>初期プロンプトの有効/無効と用語テキストを保存する。テキストは正規化して保存する。</summary>
+    public void SaveInitialPrompt(bool enabled, string? text)
+    {
+        AppConfig config = ReadConfig();
+        config.InitialPromptEnabled = enabled;
+        config.InitialPrompt = WhisperPrompt.Normalize(text) ?? string.Empty;
         WriteConfig(config);
     }
 
@@ -247,6 +334,9 @@ public sealed class SettingsStore
 
         public int ChunkMillis { get; set; } = AudioChunker.DefaultChunkMillis;
 
+        // 発話終了と判定する末尾無音の時間(ミリ秒)。0で早期チャンク確定を無効化する。
+        public int EndOfSpeechSilenceMillis { get; set; } = AudioChunker.DefaultEndOfSpeechSilenceMillis;
+
         // 発話ありと判定するピーク閾値(%)。小さい音声を拾えるよう低めの既定値にしている。
         public int VadThresholdPercent { get; set; } = AudioNormalizer.DefaultVadThresholdPercent;
 
@@ -273,7 +363,18 @@ public sealed class SettingsStore
         // 内蔵WhisperのモデルID(ggml-{ID}.bin)。既定はlarge-v3-turbo。
         public string WhisperModel { get; set; } = WhisperModelCatalog.DefaultModelId;
 
+        // Groq翻訳（OpenAI互換チャット）のモデル。
+        public string GroqTranslationModel { get; set; } = GroqChatModelCatalog.DefaultModel;
+
+        // 翻訳用語集（1行1項目の「原文=訳語」）。Groq/Geminiのsystemプロンプトへ渡す。
+        public string TranslationGlossary { get; set; } = string.Empty;
+
         public string GroqModel { get; set; } = GroqTranscriptionProvider.DefaultModel;
+
+        // 内蔵Whisperへ渡す初期プロンプト(固有名詞・ゲーム用語)。既定は無効。
+        public bool InitialPromptEnabled { get; set; }
+
+        public string InitialPrompt { get; set; } = string.Empty;
 
         // APIキーはSecretProtectorで保護した文字列として保存する(平文では残さない)。
         public string DeepLApiKey { get; set; } = string.Empty;

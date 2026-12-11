@@ -52,6 +52,12 @@ public static class Strings
             "Recognizing audio chunk ({0}KB, amplified input peak {1}% by +{2:0.#} dB)..."),
         ["session.empty_result"] = ("認識結果は空でした", "Recognition result was empty"),
         ["session.hallucination_discarded"] = ("ハルシネーションらしい認識結果を破棄しました", "Discarded a likely hallucinated recognition result"),
+        ["session.duplicate_skipped"] = (
+            "直前と同じ内容のため、字幕を更新しませんでした",
+            "Skipped the subtitle because it repeated the previous line"),
+        ["session.translation_cached"] = (
+            "キャッシュ済みの訳文を表示しました",
+            "Showed a cached translation"),
         ["session.translating"] = ("翻訳中...", "Translating..."),
         ["session.translation_rate_limited"] = ("翻訳がレート制限されました。認識結果のみ表示します", "Translation was rate-limited. Showing recognition result only"),
         ["session.warning_rate_limited_cooldown"] = (
@@ -72,6 +78,9 @@ public static class Strings
         ["session.translation_identical"] = (
             "訳文が原文と同一のため1行で表示しています（宛先言語が音声の言語と同じ可能性があります）",
             "Translation matched the original, so it is shown on one line (the target language may be the same as the spoken language)"),
+        ["session.translation_skipped_same_language"] = (
+            "元言語と宛先言語が同じため、翻訳をスキップして認識結果のみ表示します",
+            "Skipped translation because the source and target languages are the same; showing the recognition result only"),
         ["session.capture_failed"] = ("音声キャプチャが停止しました: {0}", "Audio capture stopped: {0}"),
         ["session.transcription_rate_limited"] = (
             "音声認識がレート制限されました（Groq 429）。少し待って再試行してください",
@@ -83,6 +92,9 @@ public static class Strings
         ["translation.google_free_error"] = ("Google翻訳(無料)がエラーを返しました ({0}): {1}", "Google Translate (Free) returned an error ({0}): {1}"),
         ["translation.deepl_error"] = ("DeepLがエラーを返しました ({0}): {1}", "DeepL returned an error ({0}): {1}"),
         ["translation.gemini_error"] = ("Geminiがエラーを返しました ({0}): {1}", "Gemini returned an error ({0}): {1}"),
+        ["translation.groq_error"] = ("Groq翻訳がエラーを返しました ({0}): {1}", "Groq translation returned an error ({0}): {1}"),
+        ["translation.groq_network_error"] = ("Groq翻訳への通信に失敗しました: {0}", "Failed to communicate with Groq translation: {0}"),
+        ["translation.groq_invalid_response"] = ("Groq翻訳の応答を解析できませんでした: {0}", "Could not parse the Groq translation response: {0}"),
 
         // Whisper runtime
         ["whisper.runtime_unknown"] = ("不明", "Unknown"),
@@ -106,6 +118,9 @@ public static class Strings
         ["groq_model.large_hint"] = (
             "高精度だが低速・高コスト。聞き取りにくい音声や専門用語向け。",
             "More accurate but slower and costlier. Best for hard-to-hear audio and technical terms."),
+        ["groq_chat_model.gpt_oss_20b"] = ("gpt-oss-20b（高速）", "gpt-oss-20b (fast)"),
+        ["groq_chat_model.gpt_oss_120b"] = ("gpt-oss-120b（高精度）", "gpt-oss-120b (accurate)"),
+        ["groq_chat_model.qwen_38_27b"] = ("Qwen3.8-27B（日本語向け）", "Qwen3.8-27B (Japanese)"),
 
         // MainWindow
         ["mainwindow.title_with_engine"] = ("OmniAudio Translator - 認識エンジン: {0}", "OmniAudio Translator - Recognition Engine: {0}"),
@@ -123,7 +138,7 @@ public static class Strings
             "翻訳プロバイダを選択した場合はAPIキーを入力してください（不要なら「なし（認識結果のみ）」または「Google翻訳（無料）」を選んでください）",
             "Please enter an API key when a translation provider is selected (choose \"None (recognition only)\" or \"Google Translate (Free)\" if you don't need one)"),
 
-        ["mainwindow.label_source_language"] = ("元言語（音声）:", "Source language (audio):"),
+        ["mainwindow.label_source_language"] = ("元言語:", "Source language:"),
         ["mainwindow.label_translation"] = ("翻訳:", "Translation:"),
         ["mainwindow.label_target_language"] = ("宛先言語:", "Target language:"),
         ["mainwindow.label_api_key_deepl"] = ("DeepL APIキー:", "DeepL API key:"),
@@ -131,7 +146,29 @@ public static class Strings
         ["mainwindow.label_api_key_groq"] = ("Groq APIキー:", "Groq API key:"),
         ["mainwindow.label_transcription_engine"] = ("認識エンジン:", "Recognition engine:"),
         ["mainwindow.label_groq_model"] = ("Groqモデル:", "Groq model:"),
+        ["mainwindow.label_groq_translation_model"] = ("翻訳モデル:", "Translation model:"),
+        ["mainwindow.groq_translation_hint"] = (
+            "Groqの無料枠は30 RPM / 1,000 RPD程度。6秒チャンクで約100分/日。",
+            "Groq's free tier is about 30 RPM / 1,000 RPD. At 6-second chunks that is roughly 100 minutes per day."),
+        ["mainwindow.translation_model_save_failed"] = ("翻訳モデルの保存に失敗しました: {0}", "Failed to save the translation model: {0}"),
+        ["mainwindow.translation_glossary_header"] = ("翻訳用語集（任意）", "Translation glossary (optional)"),
+        ["mainwindow.translation_glossary_hint"] = (
+            "1行1項目で「原文=訳語」と入力。Groq/Geminiで有効、DeepL/Googleは未対応。例: Jon Snow=ジョン・スノー",
+            "One entry per line as source=target. Supported by Groq/Gemini; not by DeepL/Google. e.g. Jon Snow=ジョン・スノー"),
+        ["mainwindow.translation_glossary_save_failed"] = ("翻訳用語集の保存に失敗しました: {0}", "Failed to save the translation glossary: {0}"),
+        ["mainwindow.translation_glossary_applied"] = ("翻訳用語集を反映しました（次チャンクから）", "Applied the translation glossary (from the next chunk)"),
+        ["mainwindow.groq_usage_translation"] = ("Groq翻訳 残り: {0}/{1} リクエスト（リセット {2}）", "Groq translation remaining: {0}/{1} requests (resets in {2})"),
+        ["mainwindow.groq_usage_asr"] = ("Groq ASR 残り: {0}/{1} リクエスト（リセット {2}）", "Groq ASR remaining: {0}/{1} requests (resets in {2})"),
+        ["mainwindow.groq_usage_tokens_remaining"] = ("今分 {0}/{1} トークン", "this minute {0}/{1} tokens"),
+        ["mainwindow.groq_usage_tokens_consumed"] = ("消費: {0:N0} トークン（入力 {1:N0} / 出力 {2:N0}）", "used: {0:N0} tokens (input {1:N0} / output {2:N0})"),
+        ["mainwindow.groq_usage_audio_consumed"] = ("消費: {0:0.0} 秒", "used: {0:0.0} s"),
         ["mainwindow.label_whisper_model"] = ("モデル:", "Model:"),
+        ["mainwindow.initial_prompt_enable"] = ("初期プロンプトを使う", "Use initial prompt"),
+        ["mainwindow.initial_prompt_example"] = ("例: ウォーキング・デッド, ゾンビ, 終末世界", "e.g. The Walking Dead, zombie, apocalypse"),
+        ["mainwindow.initial_prompt_hint"] = (
+            "固有名詞・人名・ゲーム用語をカンマ区切りで入力すると認識されやすくなります。効果音やBGMが多い音声では幻聴が増えることがあるため、必要なときだけオンにしてください。",
+            "Enter names, game terms, and proper nouns separated by commas to improve recognition. It can increase hallucinations on noisy audio, so enable it only when needed."),
+        ["mainwindow.initial_prompt_save_failed"] = ("初期プロンプトの保存に失敗しました: {0}", "Failed to save the initial prompt: {0}"),
         ["mainwindow.groq_key_required"] = (
             "Groqを選んだ場合はAPIキーを入力してください（GPU負荷を避けたいときはGroq、オフラインなら内蔵Whisperを選べます）",
             "Please enter the Groq API key when Groq is selected (use Groq to avoid GPU load, built-in Whisper for offline use)"),
@@ -158,9 +195,18 @@ public static class Strings
             "Audio below this level (waveform peak) is treated as silence and discarded. If nothing is recognized because the stream or app volume is low, lower it to 1-2%. Lower values pick up more noise, but speech is amplified before recognition."),
         ["mainwindow.vad_threshold_save_failed"] = ("発話しきい値の保存に失敗しました: {0}", "Failed to save speech threshold: {0}"),
 
+        ["mainwindow.label_end_silence"] = ("発話終了の無音時間:", "End-of-speech silence:"),
+        ["mainwindow.end_silence_value"] = ("{0}ms", "{0}ms"),
+        ["mainwindow.end_silence_value_disabled"] = ("無効", "Disabled"),
+        ["mainwindow.end_silence_hint"] = (
+            "発話が終わってこの時間だけ無音が続いたら、チャンク間隔を待たずに字幕を確定します。短くすると早く出ますが、文の途中で区切られやすくなります。0で無効（チャンク間隔のみ）。翻訳プロバイダのレート制限（Google無料6秒/Gemini 8秒）がある場合は、実際の確定頻度はこの値より遅くなります。",
+            "When silence lasts this long after speech ends, the chunk is finalized without waiting for the chunk interval. Shorter is faster but may split sentences mid-way. 0 disables it (chunk interval only). With translation rate limits (Google free 6s / Gemini 8s), actual finalization is slower than this value."),
+        ["mainwindow.end_silence_save_failed"] = ("発話終了の無音時間の保存に失敗しました: {0}", "Failed to save end-of-speech silence: {0}"),
+
         ["mainwindow.reset_to_default"] = ("既定値に戻す（{0}）", "Reset to default ({0})"),
         ["mainwindow.reset_chunk_interval_tooltip"] = ("チャンク間隔を既定の{0}秒に戻します", "Reset the chunk interval to the default of {0} seconds"),
         ["mainwindow.reset_vad_threshold_tooltip"] = ("発話のしきい値を既定の2%に戻します", "Reset the speech threshold to the default of 2%"),
+        ["mainwindow.reset_end_silence_tooltip"] = ("発話終了の無音時間を既定の900msに戻します", "Reset the end-of-speech silence to the default of 900 ms"),
 
         ["mainwindow.speech_stats"] = (
             "発話検出（VAD）: 対象チャンク {0} 件 / 非発話スキップ {1} 件（{2:0.#}%）",
@@ -181,6 +227,7 @@ public static class Strings
         ["translation_provider.google_free"] = ("Google翻訳（無料）", "Google Translate (Free)"),
         ["translation_provider.deepl"] = ("DeepL", "DeepL"),
         ["translation_provider.gemini"] = ("Gemini (gemini-3.5-flash-lite, Low)", "Gemini (gemini-3.5-flash-lite, Low)"),
+        ["translation_provider.groq"] = ("Groq（OpenAI互換）", "Groq (OpenAI-compatible)"),
 
         // 言語名(元言語/宛先言語セレクター共通)
         ["language.auto"] = ("自動判定", "Auto-detect"),

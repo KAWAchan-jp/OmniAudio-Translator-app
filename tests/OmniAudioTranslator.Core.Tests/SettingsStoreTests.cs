@@ -82,6 +82,80 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void LoadEndOfSpeechSilenceMillis_NoFileYet_ReturnsDefault()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
+        var store = new SettingsStore(path);
+
+        Assert.Equal(AudioChunker.DefaultEndOfSpeechSilenceMillis, store.LoadEndOfSpeechSilenceMillis());
+    }
+
+    [Fact]
+    public void SaveThenLoadEndOfSpeechSilenceMillis_RoundTrips()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
+        try
+        {
+            var store = new SettingsStore(path);
+
+            store.SaveEndOfSpeechSilenceMillis(600);
+
+            Assert.Equal(600, store.LoadEndOfSpeechSilenceMillis());
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
+    public void LoadEndOfSpeechSilenceMillis_ZeroInFile_StaysZeroForDisabled()
+    {
+        // 0は早期チャンク確定の無効化を意味するため、フォールバックせず0を返す。
+        string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
+        try
+        {
+            File.WriteAllText(path, "{\"EndOfSpeechSilenceMillis\": 0}");
+            var store = new SettingsStore(path);
+
+            Assert.Equal(0, store.LoadEndOfSpeechSilenceMillis());
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
+    public void SaveEndOfSpeechSilenceMillis_ClampsOutOfRangeValue()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");
+        try
+        {
+            var store = new SettingsStore(path);
+
+            store.SaveEndOfSpeechSilenceMillis(-100);
+            Assert.Equal(0, store.LoadEndOfSpeechSilenceMillis());
+
+            store.SaveEndOfSpeechSilenceMillis(99999);
+            Assert.Equal(10000, store.LoadEndOfSpeechSilenceMillis());
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
     public void SaveThenLoadChunkMillis_RoundTrips()
     {
         string path = Path.Combine(Path.GetTempPath(), $"omniaudio-settings-{Guid.NewGuid()}.json");

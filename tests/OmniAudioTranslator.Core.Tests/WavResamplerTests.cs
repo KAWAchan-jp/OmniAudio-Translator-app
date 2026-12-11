@@ -53,7 +53,8 @@ public class WavResamplerTests
 
         using var reader = new WaveFileReader(resampled);
         Assert.Equal(16000, reader.WaveFormat.SampleRate);
-        Assert.InRange(reader.TotalTime.TotalSeconds, 1.29, 1.31);
+        // 1.0s + 余白200ms x 2 = 1.4s
+        Assert.InRange(reader.TotalTime.TotalSeconds, 1.39, 1.41);
     }
 
     private static byte[] ReadBytes(Stream stream, int count)

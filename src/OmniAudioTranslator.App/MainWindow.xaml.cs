@@ -9,6 +9,7 @@ using OmniAudioTranslator.Core.Orchestration;
 using OmniAudioTranslator.Core.Settings;
 using OmniAudioTranslator.Core.Transcription;
 using OmniAudioTranslator.Core.Translation;
+using OmniAudioTranslator.Core.Groq;
 
 namespace OmniAudioTranslator.App;
 
@@ -48,10 +49,12 @@ public partial class MainWindow : Window
         "translation_provider.none",
         "translation_provider.google_free",
         "translation_provider.deepl",
+        "translation_provider.groq",
         "translation_provider.gemini",
     ];
 
-    private const int GeminiProviderIndex = 3;
+    private const int GroqTranslationProviderIndex = 3;
+    private const int GeminiProviderIndex = 4;
     private const double DefaultChunkIntervalMinimumSeconds = 2;
 
     private static readonly string[] TranscriptionProviderKeys =
@@ -67,6 +70,12 @@ public partial class MainWindow : Window
     private OverlayWindow? _overlay;
     private ITranscriptionProvider? _transcriptionProvider;
     private ITranslationProvider? _translationProvider;
+    private IGroqRateLimitSource? _translationUsageSource;
+    private IGroqRateLimitSource? _asrUsageSource;
+    private GroqRateLimitSnapshot? _translationUsage;
+    private GroqRateLimitSnapshot? _asrUsage;
+    private GroqTokenUsage _translationTokenUsage;
+    private GroqTokenUsage _asrTokenUsage;
     private SileroSpeechGate? _speechGate;
     private OverlaySettings _overlaySettings;
     private DisplaySettingsWindow? _displaySettingsWindow;
@@ -74,9 +83,11 @@ public partial class MainWindow : Window
     private bool _suppressLanguageEvents;
     private bool _suppressChunkIntervalEvents;
     private bool _suppressVadThresholdEvents;
+    private bool _suppressEndSilenceEvents;
     private bool _suppressApiKeyEvents;
     private bool _suppressTranslationSelectionEvents = true;
     private bool _suppressTranscriptionSelectionEvents = true;
+    private bool _suppressGlossaryEvents;
     // フッターの発話検出統計。言語切替のたびに再描画できるよう最新値を保持する。
     private SpeechCheckStats _speechStats;
 
@@ -105,6 +116,10 @@ public partial class MainWindow : Window
         _suppressVadThresholdEvents = true;
         VadThresholdSlider.Value = _settingsStore.LoadVadThresholdPercent();
         _suppressVadThresholdEvents = false;
+
+        _suppressEndSilenceEvents = true;
+        EndSilenceSlider.Value = _settingsStore.LoadEndOfSpeechSilenceMillis();
+        _suppressEndSilenceEvents = false;
 
         LoadSavedApiKeys();
         ApplyLocalizedText();
@@ -175,10 +190,12 @@ public partial class MainWindow : Window
         int previousTranscriptionIndex = TranscriptionProviderCombo.SelectedIndex;
         string? previousWhisperModel = (WhisperModelCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         string? previousGroqModel = (GroqModelCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        string? previousGroqTranslationModel = (GroqTranslationModelCombo.SelectedItem as ComboBoxItem)?.Tag as string;
 
         PopulateLanguageCombo(SourceLanguageCombo, SourceLanguageOptions, previousSourceTag ?? "ja");
         PopulateLanguageCombo(TargetLanguageCombo, TargetLanguageOptions, previousTargetTag ?? "en");
         PopulateTranslationProviderCombo(previousProviderIndex);
+        PopulateGroqTranslationModelCombo(previousGroqTranslationModel ?? GroqChatModelCatalog.DefaultModel);
         PopulateTranscriptionProviderCombo(previousTranscriptionIndex);
         PopulateWhisperModelCombo(previousWhisperModel ?? WhisperModelCatalog.DefaultModelId);
         PopulateGroqModelCombo(previousGroqModel ?? GroqTranscriptionProvider.DefaultModel);
@@ -191,7 +208,14 @@ public partial class MainWindow : Window
         GroqApiKeyLabel.Text = Strings.Get("mainwindow.label_api_key_groq");
         TranscriptionEngineLabel.Text = Strings.Get("mainwindow.label_transcription_engine");
         GroqModelLabel.Text = Strings.Get("mainwindow.label_groq_model");
+        GroqTranslationModelLabel.Text = Strings.Get("mainwindow.label_groq_translation_model");
+        GroqTranslationHintText.Text = Strings.Get("mainwindow.groq_translation_hint");
+        TranslationGlossaryHeader.Text = Strings.Get("mainwindow.translation_glossary_header");
+        TranslationGlossaryHintText.Text = Strings.Get("mainwindow.translation_glossary_hint");
         WhisperModelLabel.Text = Strings.Get("mainwindow.label_whisper_model");
+        InitialPromptCheckBox.Content = Strings.Get("mainwindow.initial_prompt_enable");
+        InitialPromptPlaceholder.Text = Strings.Get("mainwindow.initial_prompt_example");
+        InitialPromptHintText.Text = Strings.Get("mainwindow.initial_prompt_hint");
         UpdateWhisperModelHint();
 
         ErrorDetailExpander.Header = Strings.Get("error_detail.title");
@@ -220,10 +244,18 @@ public partial class MainWindow : Window
         VadThresholdHintText.Text = Strings.Get("mainwindow.vad_threshold_hint");
         UpdateVadThresholdValueText();
         UpdateSpeechCheckStatsText();
+        UpdateGroqUsageText();
 
         ResetVadThresholdButton.Content = Strings.Format(
             "mainwindow.reset_to_default", AudioNormalizer.DefaultVadThresholdPercent);
         ResetVadThresholdButton.ToolTip = Strings.Get("mainwindow.reset_vad_threshold_tooltip");
+
+        EndSilenceLabel.Text = Strings.Get("mainwindow.label_end_silence");
+        EndSilenceHintText.Text = Strings.Get("mainwindow.end_silence_hint");
+        UpdateEndSilenceValueText();
+        ResetEndSilenceButton.Content = Strings.Format(
+            "mainwindow.reset_to_default", AudioChunker.DefaultEndOfSpeechSilenceMillis);
+        ResetEndSilenceButton.ToolTip = Strings.Get("mainwindow.reset_end_silence_tooltip");
 
         UpdateTitle();
     }
@@ -245,7 +277,7 @@ public partial class MainWindow : Window
 
         bool isGemini = TranslationProviderCombo.SelectedIndex == GeminiProviderIndex;
         ChunkIntervalSlider.Minimum = isGemini
-            ? GeminiTranslationProvider.MinimumChunkMillis / 1000.0
+            ? GeminiTranslationProvider.RateLimitChunkMillis / 1000.0
             : DefaultChunkIntervalMinimumSeconds;
 
         if (ChunkIntervalSlider.Value < ChunkIntervalSlider.Minimum)
@@ -328,6 +360,49 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateEndSilenceValueText()
+    {
+        double millis = EndSilenceSlider.Value;
+        EndSilenceValueText.Text = millis <= 0
+            ? Strings.Get("mainwindow.end_silence_value_disabled")
+            : Strings.Format("mainwindow.end_silence_value", (int)millis);
+    }
+
+    private void EndSilenceSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        // VadThresholdSliderと同様、XAML解析中のMinimum設定による発火に耐える必要がある
+        // (未生成のEndSilenceValueTextに触れると起動時にNullReferenceExceptionで落ちる)。
+        if (EndSilenceValueText is null)
+        {
+            return;
+        }
+
+        UpdateEndSilenceValueText();
+
+        if (_suppressEndSilenceEvents)
+        {
+            return;
+        }
+
+        int millis = (int)EndSilenceSlider.Value;
+
+        // 実行中なら停止・再開始なしで次のサンプルから反映させる
+        // (発話が途切れたらすぐ出すか、文の区切りを優先するかをその場で比べられるようにするため)。
+        _session?.UpdateEndOfSpeechSilence(millis);
+
+        try
+        {
+            _settingsStore.SaveEndOfSpeechSilenceMillis(millis);
+        }
+        catch (IOException ex)
+        {
+            StatusText.Text = Strings.Format("mainwindow.end_silence_save_failed", ex.Message);
+        }
+    }
+
+    private void ResetEndSilenceButton_Click(object sender, RoutedEventArgs e) =>
+        EndSilenceSlider.Value = AudioChunker.DefaultEndOfSpeechSilenceMillis;
+
     private void ResetChunkIntervalButton_Click(object sender, RoutedEventArgs e) =>
         ChunkIntervalSlider.Value = Math.Max(
             AudioChunker.DefaultChunkMillis / 1000.0,
@@ -359,6 +434,170 @@ public partial class MainWindow : Window
         TranslationProviderCombo.SelectedIndex = preserveIndex >= 0 && preserveIndex < TranslationProviderKeys.Length
             ? preserveIndex
             : 0;
+    }
+
+    /// <summary>Groq翻訳のモデル一覧を構築し、保存済みのモデルを選択する。</summary>
+    private void PopulateGroqTranslationModelCombo(string preserveModel)
+    {
+        bool previousSuppress = _suppressTranslationSelectionEvents;
+        _suppressTranslationSelectionEvents = true;
+        try
+        {
+            GroqTranslationModelCombo.Items.Clear();
+            foreach (GroqChatModelOption option in GroqChatModelCatalog.Options)
+            {
+                GroqTranslationModelCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = GetGroqChatModelDisplayName(option.Id),
+                    Tag = option.Id,
+                });
+            }
+
+            string model = GroqChatModelCatalog.Resolve(preserveModel);
+            int index = 0;
+            for (int i = 0; i < GroqChatModelCatalog.Options.Count; i++)
+            {
+                if (string.Equals(GroqChatModelCatalog.Options[i].Id, model, StringComparison.Ordinal))
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            GroqTranslationModelCombo.SelectedIndex = index;
+        }
+        finally
+        {
+            _suppressTranslationSelectionEvents = previousSuppress;
+        }
+    }
+
+    private static string GetGroqChatModelDisplayName(string modelId) => modelId switch
+    {
+        "openai/gpt-oss-20b" => Strings.Get("groq_chat_model.gpt_oss_20b"),
+        "openai/gpt-oss-120b" => Strings.Get("groq_chat_model.gpt_oss_120b"),
+        "qwen/qwen3.8-27b" => Strings.Get("groq_chat_model.qwen_38_27b"),
+        _ => modelId,
+    };
+
+    private string GetSelectedGroqTranslationModel() =>
+        (GroqTranslationModelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? GroqChatModelCatalog.DefaultModel;
+
+    /// <summary>Groq翻訳のモデル変更を保存し、実行中なら次のチャンクから新しいモデルを使う。</summary>
+    private void GroqTranslationModelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressTranslationSelectionEvents)
+        {
+            return;
+        }
+
+        SaveGroqTranslationModel();
+
+        if (_session is null || TranslationProviderCombo.SelectedIndex != GroqTranslationProviderIndex)
+        {
+            return;
+        }
+
+        try
+        {
+            _translationProvider = CreateTranslationProvider();
+            AttachTranslationUsageSource(_translationProvider);
+            _session.UpdateTranslationProvider(_translationProvider);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = Strings.Format("mainwindow.start_failed", ex.Message);
+        }
+    }
+
+    private void SaveGroqTranslationModel()
+    {
+        if (_suppressTranslationSelectionEvents)
+        {
+            return;
+        }
+
+        try
+        {
+            _settingsStore.SaveGroqTranslationModel(GetSelectedGroqTranslationModel());
+        }
+        catch (IOException ex)
+        {
+            StatusText.Text = Strings.Format("mainwindow.translation_model_save_failed", ex.Message);
+        }
+    }
+
+    /// <summary>保存済みの翻訳用語集をUIへ復元する。</summary>
+    private void RestoreTranslationGlossary()
+    {
+        _suppressGlossaryEvents = true;
+        try
+        {
+            TranslationGlossaryTextBox.Text = _settingsStore.LoadTranslationGlossary();
+        }
+        finally
+        {
+            _suppressGlossaryEvents = false;
+        }
+    }
+
+    private void TranslationGlossaryTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressGlossaryEvents)
+        {
+            return;
+        }
+
+        try
+        {
+            _settingsStore.SaveTranslationGlossary(TranslationGlossaryTextBox.Text);
+        }
+        catch (IOException ex)
+        {
+            StatusText.Text = Strings.Format("mainwindow.translation_glossary_save_failed", ex.Message);
+        }
+    }
+
+    /// <summary>用語集の編集が終わったら、実行中のGroq/Gemini翻訳へ次のチャンクから反映する。</summary>
+    private void TranslationGlossaryTextBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_suppressGlossaryEvents || _session is null)
+        {
+            return;
+        }
+
+        int providerIndex = TranslationProviderCombo.SelectedIndex;
+        if (providerIndex != GroqTranslationProviderIndex && providerIndex != GeminiProviderIndex)
+        {
+            return;
+        }
+
+        try
+        {
+            _translationProvider = CreateTranslationProvider();
+            AttachTranslationUsageSource(_translationProvider);
+            _session.UpdateTranslationProvider(_translationProvider);
+            StatusText.Text = Strings.Get("mainwindow.translation_glossary_applied");
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = Strings.Format("mainwindow.start_failed", ex.Message);
+        }
+    }
+
+    /// <summary>Groq翻訳選択時だけ、翻訳モデルと無料枠の注意を表示する。</summary>
+    private void UpdateTranslationProviderPanels()
+    {
+        if (GroqTranslationModelPanel is null)
+        {
+            return;
+        }
+
+        Visibility visibility = TranslationProviderCombo.SelectedIndex == GroqTranslationProviderIndex
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        GroqTranslationModelPanel.Visibility = visibility;
+        GroqTranslationHintText.Visibility = visibility;
     }
 
     private void PopulateTranscriptionProviderCombo(int preserveIndex)
@@ -411,6 +650,9 @@ public partial class MainWindow : Window
         PopulateLanguageCombo(SourceLanguageCombo, SourceLanguageOptions, sourceLanguage);
         PopulateLanguageCombo(TargetLanguageCombo, TargetLanguageOptions, targetLanguage);
         PopulateTranslationProviderCombo(providerIndex);
+        PopulateGroqTranslationModelCombo(_settingsStore.LoadGroqTranslationModel());
+        RestoreTranslationGlossary();
+        UpdateTranslationProviderPanels();
     }
 
     /// <summary>保存済みの認識エンジン・内蔵Whisperモデル・Groqモデルを復元する。</summary>
@@ -420,6 +662,7 @@ public partial class MainWindow : Window
         PopulateTranscriptionProviderCombo(providerIndex);
         PopulateWhisperModelCombo(whisperModel);
         PopulateGroqModelCombo(groqModel);
+        RestoreInitialPrompt();
         UpdateTranscriptionPanels();
     }
 
@@ -436,14 +679,19 @@ public partial class MainWindow : Window
         WhisperModelLabel.Visibility = whisperVisibility;
         WhisperModelCombo.Visibility = whisperVisibility;
         WhisperModelHintText.Visibility = whisperVisibility;
+        InitialPromptPanel.Visibility = whisperVisibility;
+        InitialPromptHintText.Visibility = whisperVisibility;
 
         GroqModelLabel.Visibility = groqVisibility;
         GroqModelCombo.Visibility = groqVisibility;
         GroqModelHintText.Visibility = groqVisibility;
-        GroqApiKeyPanel.Visibility = groqVisibility;
+        // Groqの翻訳を選んだ場合も、ASRと共通のGroq APIキー欄を表示する。
+        bool showGroqApiKey = isGroq || TranslationProviderCombo.SelectedIndex == GroqTranslationProviderIndex;
+        GroqApiKeyPanel.Visibility = showGroqApiKey ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateWhisperModelHint();
         UpdateGroqModelHint();
+        UpdateInitialPromptEnabledState();
     }
 
     /// <summary>選択中の内蔵Whisperモデルの推奨GPUメモリを1行で補足する。</summary>
@@ -540,6 +788,67 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>保存済みの初期プロンプト設定をUIへ復元する。</summary>
+    private void RestoreInitialPrompt()
+    {
+        (bool enabled, string text) = _settingsStore.LoadInitialPrompt();
+        InitialPromptCheckBox.IsChecked = enabled;
+        InitialPromptTextBox.Text = text;
+        UpdateInitialPromptEnabledState();
+    }
+
+    private void InitialPromptCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressTranscriptionSelectionEvents || InitialPromptCheckBox is null || InitialPromptTextBox is null)
+        {
+            return;
+        }
+
+        UpdateInitialPromptEnabledState();
+        SaveInitialPrompt();
+    }
+
+    private void InitialPromptTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressTranscriptionSelectionEvents || InitialPromptCheckBox is null)
+        {
+            return;
+        }
+
+        SaveInitialPrompt();
+    }
+
+    /// <summary>チェックが外れている間は入力欄を無効にする。</summary>
+    private void UpdateInitialPromptEnabledState()
+    {
+        if (InitialPromptCheckBox is null || InitialPromptTextBox is null)
+        {
+            return;
+        }
+
+        InitialPromptTextBox.IsEnabled = InitialPromptCheckBox.IsChecked == true;
+    }
+
+    /// <summary>初期プロンプトの有効/無効とテキストを保存する。</summary>
+    private void SaveInitialPrompt()
+    {
+        if (_suppressTranscriptionSelectionEvents || InitialPromptCheckBox is null || InitialPromptTextBox is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _settingsStore.SaveInitialPrompt(
+                InitialPromptCheckBox.IsChecked == true,
+                InitialPromptTextBox.Text);
+        }
+        catch (IOException ex)
+        {
+            StatusText.Text = Strings.Format("mainwindow.initial_prompt_save_failed", ex.Message);
+        }
+    }
+
     private void UpdateTitle() => Title = _engineInfo is null
         ? "OmniAudio Translator"
         : Strings.Format("mainwindow.title_with_engine", _engineInfo);
@@ -549,6 +858,8 @@ public partial class MainWindow : Window
     {
         DeepLApiKeyPanel.Visibility = TranslationProviderCombo.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
         GeminiApiKeyPanel.Visibility = TranslationProviderCombo.SelectedIndex == GeminiProviderIndex ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTranslationProviderPanels();
+        UpdateTranscriptionPanels();
         UpdateChunkIntervalForProvider();
         SaveTranslationSelections();
 
@@ -561,6 +872,7 @@ public partial class MainWindow : Window
         {
             // 進行中のチャンクは従来プロバイダで完了させ、次チャンクから新しい選択を使う。
             _translationProvider = CreateTranslationProvider();
+            AttachTranslationUsageSource(_translationProvider);
             _session.UpdateTranslationProvider(_translationProvider);
         }
         catch (Exception ex)
@@ -650,11 +962,16 @@ public partial class MainWindow : Window
             {
                 string whisperModel = GetSelectedWhisperModel();
                 string modelPath = await modelManager.EnsureModelAsync(whisperModel);
-                var whisperProvider = new WhisperNetProvider(modelPath);
+                string? initialPrompt = InitialPromptCheckBox.IsChecked == true
+                    ? WhisperPrompt.Normalize(InitialPromptTextBox.Text)
+                    : null;
+                SaveInitialPrompt();
+                var whisperProvider = new WhisperNetProvider(modelPath, initialPrompt: initialPrompt);
                 _transcriptionProvider = whisperProvider;
                 _engineInfo = $"{whisperModel} / {whisperProvider.RuntimeInfo}";
             }
 
+            AttachTranscriptionUsageSource(_transcriptionProvider);
             _speechGate = await CreateSpeechGateAsync(modelManager);
             UpdateTitle();
 
@@ -665,6 +982,7 @@ public partial class MainWindow : Window
             string sourceLanguage = GetSelectedLanguageCode(SourceLanguageCombo, "auto");
             string targetLanguage = GetSelectedLanguageCode(TargetLanguageCombo, "ja");
             _translationProvider = CreateTranslationProvider();
+            AttachTranslationUsageSource(_translationProvider);
 
             var capture = new ProcessLoopbackCapture();
             var chunker = new AudioChunker(
@@ -672,7 +990,8 @@ public partial class MainWindow : Window
                 capture.Channels,
                 capture.BitsPerSample,
                 (int)ChunkIntervalSlider.Value * 1000,
-                (int)VadThresholdSlider.Value);
+                (int)VadThresholdSlider.Value,
+                (int)EndSilenceSlider.Value);
             _session = new TranslationSessionService(capture, chunker, _transcriptionProvider, _translationProvider, targetLanguage, sourceLanguage, _speechGate);
             _session.TranscriptReady += OnTranscriptReady;
             _session.StatusChanged += OnStatusChanged;
@@ -742,6 +1061,8 @@ public partial class MainWindow : Window
 
     private void StopButton_Click(object sender, RoutedEventArgs e)
     {
+        AttachTranscriptionUsageSource(null);
+        AttachTranslationUsageSource(null);
         _session?.Dispose();
         _session = null;
         (_transcriptionProvider as IDisposable)?.Dispose();
@@ -773,6 +1094,8 @@ public partial class MainWindow : Window
         TranscriptionProviderCombo.IsEnabled = enabled;
         WhisperModelCombo.IsEnabled = enabled;
         GroqModelCombo.IsEnabled = enabled;
+        InitialPromptCheckBox.IsEnabled = enabled;
+        InitialPromptTextBox.IsEnabled = enabled && InitialPromptCheckBox.IsChecked == true;
         GroqApiKeyBox.IsEnabled = enabled;
         GroqApiKeyPlainBox.IsEnabled = enabled;
         GroqApiKeyShow.IsEnabled = enabled;
@@ -788,14 +1111,23 @@ public partial class MainWindow : Window
     /// それ以外のプロバイダを選んだのにAPIキーが未入力の場合は、翻訳が効かないまま気付かれず認識結果だけが
     /// 表示され続ける事故を避けるため、ここで例外にして開始を止める(呼び出し元のtry-catchで表示される)。
     /// </summary>
-    private ITranslationProvider? CreateTranslationProvider() => TranslationProviderCombo.SelectedIndex switch
+    private ITranslationProvider? CreateTranslationProvider()
     {
-        0 => null,
-        1 => new GoogleTranslateFreeProvider(),
-        2 => new DeepLProvider(RequireApiKey(DeepLApiKeyBox)),
-        3 => new GeminiTranslationProvider(RequireApiKey(GeminiApiKeyBox)),
-        _ => null,
-    };
+        string glossary = TranslationGlossary.Normalize(TranslationGlossaryTextBox?.Text);
+        return TranslationProviderCombo.SelectedIndex switch
+        {
+            0 => null,
+            1 => new GoogleTranslateFreeProvider(),
+            2 => new DeepLProvider(RequireApiKey(DeepLApiKeyBox)),
+            3 => new OpenAiCompatibleTranslationProvider(
+                OpenAiCompatibleTranslationProvider.GroqBaseUrl,
+                GetSelectedGroqTranslationModel(),
+                RequireGroqApiKey(),
+                glossary: glossary),
+            4 => new GeminiTranslationProvider(RequireApiKey(GeminiApiKeyBox), glossary: glossary),
+            _ => null,
+        };
+    }
 
     private static string RequireApiKey(PasswordBox box)
     {
@@ -967,6 +1299,162 @@ public partial class MainWindow : Window
             : _speechStats.Checked > 0
                 ? Strings.Format("mainwindow.speech_stats", _speechStats.Checked, _speechStats.Skipped, _speechStats.SkippedPercent)
                 : Strings.Get("mainwindow.speech_stats_idle");
+    }
+
+    /// <summary>Groqのレート制限ヘッダーをUIへ反映するため、翻訳プロバイダのイベントを付け替える。</summary>
+    private void AttachTranslationUsageSource(ITranslationProvider? provider)
+    {
+        if (_translationUsageSource is not null)
+        {
+            _translationUsageSource.RateLimitUpdated -= OnTranslationRateLimitUpdated;
+            _translationUsageSource.UsageUpdated -= OnTranslationUsageUpdated;
+        }
+
+        _translationUsageSource = provider as IGroqRateLimitSource;
+        if (_translationUsageSource is not null)
+        {
+            _translationUsageSource.RateLimitUpdated += OnTranslationRateLimitUpdated;
+            _translationUsageSource.UsageUpdated += OnTranslationUsageUpdated;
+        }
+
+        _translationUsage = _translationUsageSource?.LastRateLimit;
+        _translationTokenUsage = _translationUsageSource?.SessionUsage ?? default;
+        UpdateGroqUsageText();
+    }
+
+    /// <summary>Groq ASRのレート制限ヘッダーをUIへ反映するため、認識プロバイダのイベントを付け替える。</summary>
+    private void AttachTranscriptionUsageSource(ITranscriptionProvider? provider)
+    {
+        if (_asrUsageSource is not null)
+        {
+            _asrUsageSource.RateLimitUpdated -= OnTranscriptionRateLimitUpdated;
+            _asrUsageSource.UsageUpdated -= OnTranscriptionUsageUpdated;
+        }
+
+        _asrUsageSource = provider as IGroqRateLimitSource;
+        if (_asrUsageSource is not null)
+        {
+            _asrUsageSource.RateLimitUpdated += OnTranscriptionRateLimitUpdated;
+            _asrUsageSource.UsageUpdated += OnTranscriptionUsageUpdated;
+        }
+
+        _asrUsage = _asrUsageSource?.LastRateLimit;
+        _asrTokenUsage = _asrUsageSource?.SessionUsage ?? default;
+        UpdateGroqUsageText();
+    }
+
+    private void OnTranslationRateLimitUpdated(GroqRateLimitSnapshot snapshot) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            _translationUsage = snapshot;
+            UpdateGroqUsageText();
+        });
+
+    private void OnTranscriptionRateLimitUpdated(GroqRateLimitSnapshot snapshot) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            _asrUsage = snapshot;
+            UpdateGroqUsageText();
+        });
+
+    private void OnTranslationUsageUpdated(GroqTokenUsage usage) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            _translationTokenUsage = usage;
+            UpdateGroqUsageText();
+        });
+
+    private void OnTranscriptionUsageUpdated(GroqTokenUsage usage) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            _asrTokenUsage = usage;
+            UpdateGroqUsageText();
+        });
+
+    /// <summary>
+    /// Groqの残りリクエスト/トークンと、このセッションの消費量をフッターに表示する。
+    /// ASRと翻訳は別モデル・別クォータなので、両方Groqの場合は2行で出す。
+    /// </summary>
+    private void UpdateGroqUsageText()
+    {
+        if (GroqUsageText is null)
+        {
+            return;
+        }
+
+        var lines = new List<string>(2);
+        if (FormatGroqUsage("mainwindow.groq_usage_translation", _translationUsage, _translationTokenUsage) is string translationLine)
+        {
+            lines.Add(translationLine);
+        }
+
+        if (FormatGroqUsage("mainwindow.groq_usage_asr", _asrUsage, _asrTokenUsage) is string asrLine)
+        {
+            lines.Add(asrLine);
+        }
+
+        GroqUsageText.Text = string.Join(Environment.NewLine, lines);
+        GroqUsageText.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string? FormatGroqUsage(
+        string key,
+        GroqRateLimitSnapshot? snapshot,
+        GroqTokenUsage usage)
+    {
+        if (snapshot is not GroqRateLimitSnapshot value
+            || value.RemainingRequests is not int remaining
+            || value.LimitRequests is not int limit)
+        {
+            return null;
+        }
+
+        string line = Strings.Format(key, remaining, limit, FormatGroqReset(value.ResetRequests));
+
+        if (value.RemainingTokens is int remainingTokens && value.LimitTokens is int limitTokens)
+        {
+            line += "・" + Strings.Format(
+                "mainwindow.groq_usage_tokens_remaining",
+                remainingTokens,
+                limitTokens);
+        }
+
+        if (usage.TotalTokens > 0)
+        {
+            line += " / " + Strings.Format(
+                "mainwindow.groq_usage_tokens_consumed",
+                usage.TotalTokens,
+                usage.PromptTokens,
+                usage.CompletionTokens);
+        }
+        else if (usage.AudioSeconds > 0)
+        {
+            line += " / " + Strings.Format(
+                "mainwindow.groq_usage_audio_consumed",
+                usage.AudioSeconds);
+        }
+
+        return line;
+    }
+
+    private static string FormatGroqReset(TimeSpan? reset)
+    {
+        if (reset is not TimeSpan value)
+        {
+            return "-";
+        }
+
+        if (value.TotalHours >= 1)
+        {
+            return $"{(int)value.TotalHours}h{value.Minutes}m";
+        }
+
+        if (value.TotalMinutes >= 1)
+        {
+            return $"{(int)value.TotalMinutes}m{value.Seconds}s";
+        }
+
+        return $"{Math.Max(0, value.Seconds)}s";
     }
 
     /// <summary>

@@ -59,8 +59,18 @@ public class OverlayBoundsClamperTests
     {
         (int x, int y) = OverlayBoundsClamper.InitialPosition(300, 100, Target, margin: 16);
 
-        // 中央: 100 + (1000-300)/2 = 450、下端から100+16上: 900-100-16 = 784
-        Assert.Equal((450, 784), (x, y));
+        // 中央: 100 + (1000-300)/2 = 450
+        // 下端から100+16上、さらに高さ700の10%(70)上: 900-100-16-70 = 714
+        Assert.Equal((450, 714), (x, y));
+    }
+
+    [Fact]
+    public void InitialPosition_IsRaisedTenPercentAboveBottomMargin()
+    {
+        (_, int y) = OverlayBoundsClamper.InitialPosition(300, 100, Target, margin: 16);
+
+        int bottomMarginY = Target.Bottom - 100 - 16;
+        Assert.Equal(bottomMarginY - Target.Height / 10, y);
     }
 
     [Fact]
